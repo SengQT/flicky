@@ -339,6 +339,7 @@ function PermissionsStep({ onNext, onBack }: { onNext: () => void; onBack: () =>
 // ── 3. Mind ────────────────────────────────────────────────────────────
 
 const PROVIDERS: Array<{ id: MindProvider; label: string; sub: string; logo: string; cls: string }> = [
+  { id: 'claude-code', label: 'Claude Code', sub: 'Your Claude Code login · no API key', logo: 'C', cls: '' },
   { id: 'anthropic', label: 'Anthropic', sub: 'Claude Sonnet / Opus · built-in web search', logo: 'A', cls: '' },
   { id: 'openai', label: 'OpenAI', sub: 'GPT-5 · GPT-4o', logo: 'Ai', cls: 'openai' },
   { id: 'ollama', label: 'Local', sub: 'Ollama · LM Studio · any OpenAI-compatible endpoint', logo: '⬡', cls: 'local' },
@@ -349,7 +350,7 @@ function MindStep({ settings, onNext, onBack }: { settings: FlickySettings; onNe
   const keyName = provider === 'openai' ? 'openai' : 'anthropic';
   const hasKey = provider === 'openai' ? settings.apiKeyStatus.openai : settings.apiKeyStatus.anthropic;
   const hasLocal = (settings.localConnections ?? []).some((c) => c.enabled);
-  const ready = provider === 'ollama' ? true : hasKey;
+  const ready = provider === 'claude-code' || provider === 'ollama' || hasKey;
   const [replacing, setReplacing] = useState(false);
 
   return (
@@ -377,7 +378,14 @@ function MindStep({ settings, onNext, onBack }: { settings: FlickySettings; onNe
       </div>
 
       <div className="ob-card">
-        {provider === 'ollama' ? (
+        {provider === 'claude-code' ? (
+          <>
+            <div className="ob-card-title">Uses your Claude Code login</div>
+            <p className="ob-card-text">
+              Run “claude” once in a terminal and sign in. No API key is needed.
+            </p>
+          </>
+        ) : provider === 'ollama' ? (
           <>
             <div className="ob-card-title">Local endpoint</div>
             <p className="ob-card-text">
@@ -810,7 +818,7 @@ function TryStep({ settings, voiceState, onNext, onBack }: {
 // ── 9. Done ────────────────────────────────────────────────────────────
 
 function DoneStep({ settings, onBack }: { settings: FlickySettings; onBack: () => void }) {
-  const mind = settings.mindProvider === 'openai' ? 'OpenAI' : settings.mindProvider === 'ollama' ? 'Local model' : 'Anthropic';
+  const mind = settings.mindProvider === 'openai' ? 'OpenAI' : settings.mindProvider === 'ollama' ? 'Local model' : settings.mindProvider === 'claude-code' ? 'Claude Code' : 'Anthropic';
   return (
     <>
       <div className="ob-hero-icon"><CursorIcon size={64} /></div>

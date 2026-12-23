@@ -53,7 +53,7 @@ export type ClaudeModel = 'claude-sonnet-4-6' | 'claude-opus-4-6';
 export type OpenAIModel = 'gpt-5' | 'gpt-5-mini' | 'gpt-4o';
 
 /** Which service backs the Mind (reasoning) capability. */
-export type MindProvider = 'anthropic' | 'openai' | 'ollama';
+export type MindProvider = 'claude-code' | 'anthropic' | 'openai' | 'ollama';
 
 /** Extended-thinking budget mapping. */
 export type ReasoningDepth = 'off' | 'medium' | 'deep';
@@ -275,7 +275,7 @@ export interface FlickySettings {
 }
 
 export const DEFAULT_SETTINGS: FlickySettings = {
-  mindProvider: 'anthropic',
+  mindProvider: 'claude-code',
   selectedModel: 'claude-sonnet-4-6',
   selectedOpenAIModel: 'gpt-5',
   reasoningDepth: 'off',
@@ -331,6 +331,8 @@ export const IPC = {
   MIC_ERROR: 'mic-error',
 
   // Renderer → Main
+  ASK: 'ask',
+  CLOSE_CHAT: 'close-chat',
   /** Round-trip a candidate key against its provider. */
   VALIDATE_API_KEY: 'validate-api-key',
   /** Same check against the key already in the encrypted store. */

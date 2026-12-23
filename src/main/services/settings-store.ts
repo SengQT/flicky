@@ -50,7 +50,7 @@ export interface StoredSettings {
 }
 
 const DEFAULTS: StoredSettings = {
-  mindProvider: 'anthropic',
+  mindProvider: 'claude-code',
   selectedModel: 'claude-sonnet-4-6',
   selectedOpenAIModel: 'gpt-5',
   reasoningDepth: 'off',

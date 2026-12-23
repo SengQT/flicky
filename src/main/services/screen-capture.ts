@@ -1,5 +1,6 @@
 import { desktopCapturer, screen } from 'electron';
 import type { ScreenCapture } from '../../shared/types';
+import { captureCursorDisplay, isHyprland } from './hyprland';
 
 // Bumped from 1280 → 1600. Higher res = more pixel precision when the
 // model reports POINT coordinates, at the cost of ~50% more image tokens
@@ -18,6 +19,7 @@ const JPEG_QUALITY = 82;
 export async function captureDisplays(
   opts: { cursorOnly?: boolean } = {},
 ): Promise<ScreenCapture[]> {
+  if (isHyprland) return captureCursorDisplay(MAX_DIMENSION, JPEG_QUALITY);
   const first = await captureOnce(opts);
   if (first.length > 0) return first;
   // On macOS, desktopCapturer's source thumbnails can be empty on the

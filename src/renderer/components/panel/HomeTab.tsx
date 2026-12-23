@@ -19,11 +19,12 @@ export function HomeTab({ voiceState, settings, memory, onNavigate }: HomeTabPro
   const { apiKeyStatus, mindProvider } = settings;
   const localConn = (settings.localConnections ?? []).find((c) => c.enabled);
   const mindReady =
-    mindProvider === 'openai'
+    mindProvider === 'claude-code' ||
+    (mindProvider === 'openai'
       ? apiKeyStatus.openai
       : mindProvider === 'ollama'
         ? !!localConn
-        : apiKeyStatus.anthropic;
+        : apiKeyStatus.anthropic);
   // Voice is only a requirement when the user wants spoken replies.
   const voiceRequired = settings.speakReplies;
   const required = [mindReady, apiKeyStatus.groq, ...(voiceRequired ? [apiKeyStatus.elevenlabs] : [])];
@@ -132,7 +133,7 @@ export function HomeTab({ voiceState, settings, memory, onNavigate }: HomeTabPro
             {mindProvider === 'openai' ? 'Ai' : mindProvider === 'ollama' ? '⬡' : 'A'}
           </div>
           <div className="nm">
-            {mindProvider === 'openai' ? 'OpenAI' : mindProvider === 'ollama' ? 'Local' : 'Anthropic'}{' '}
+            {mindProvider === 'openai' ? 'OpenAI' : mindProvider === 'ollama' ? 'Local' : mindProvider === 'claude-code' ? 'Claude Code' : 'Anthropic'}{' '}
             <span className="purpose" style={{ marginLeft: 6 }}>· reasoning</span>
           </div>
           {mindReady ? (

@@ -15,7 +15,13 @@ import { setApiKey, getApiKey, deleteApiKey } from './services/key-store';
 import { validateApiKey, validateStoredApiKey } from './services/key-validation';
 import { OllamaAPI } from './services/ollama-api';
 import { initGpuGuard, confirmGpuHealthy } from './services/gpu-guard';
+import { bottomRightCorner, isHyprland, placeWindow } from './services/hyprland';
 import { randomUUID } from 'crypto';
+
+const CHAT_FLAG = '--chat';
+const CHAT_GAP = 24;
+const MAX_QUESTION_LENGTH = 4000;
+const CAPTURE_SETTLE_MS = 80;
 
 // Prevent multiple instances
 const gotLock = app.requestSingleInstanceLock();
@@ -26,8 +32,12 @@ if (!gotLock) {
 // you can't find it is to double-click the shortcut again. Without this
 // handler that second launch just exited and nothing visible happened —
 // which reads as "the app is broken". Surface the panel instead.
-app.on('second-instance', () => {
+app.on('second-instance', (_e, argv) => {
   if (!companion) return;
+  if (argv.includes(CHAT_FLAG)) {
+    toggleChat();
+    return;
+  }
   if (panelWindow && !panelWindow.isDestroyed()) {
     if (panelWindow.isMinimized()) panelWindow.restore();
     panelWindow.show();
@@ -35,6 +45,10 @@ app.on('second-instance', () => {
   } else {
     togglePanel();
   }
+});
+
+process.on('SIGUSR2', () => {
+  if (companion) toggleChat();
 });
 
 // Must run before the app is ready: the switches it may set only apply
@@ -47,6 +61,7 @@ if (gotLock) {
 
 let tray: Tray | null = null;
 let panelWindow: BrowserWindow | null = null;
+let activeCaptures = 0;
 let overlayWindows: BrowserWindow[] = [];
 let streamWindow: BrowserWindow | null = null;
 let companion: CompanionManager;
@@ -234,6 +249,7 @@ app.whenReady().then(() => {
         sendToOverlays(IPC.WALKTHROUGH, w);
       }
       sendToStream(IPC.WALKTHROUGH, w);
+      if (isHyprland) syncHyprlandOverlays();
       // Keep the stream visible across the walkthrough in 'responses' mode,
       // even after voice state has returned to idle. When the walkthrough
       // ends we re-evaluate based on the current voice state.
@@ -270,6 +286,8 @@ app.whenReady().then(() => {
     onPlayAudio: (buf) => sendToOneOverlay('play-audio', buf),
     onCursorVisibilityChanged: (enabled) => applyOverlayVisibility(enabled),
     onStreamVisibilityChanged: (v) => applyStreamVisibility(v),
+    onCaptureStart: hideChatForCapture,
+    onCaptureEnd: showChatAfterCapture,
   });
 
   // Create tray
@@ -450,6 +468,12 @@ app.whenReady().then(() => {
 
   // ── IPC Handlers ───────────────────────────────────────────────────
 
+  ipcMain.on(IPC.ASK, (_e, text: unknown) => {
+    if (typeof text !== 'string' || !text.trim()) return;
+    void companion.ask(text.trim().slice(0, MAX_QUESTION_LENGTH));
+  });
+  ipcMain.on(IPC.CLOSE_CHAT, () => closeChat());
+
   ipcMain.handle(IPC.GET_SETTINGS, () => companion.getSettings());
   ipcMain.handle(IPC.GET_PERMISSIONS, () => companion.getPermissions());
   ipcMain.handle(IPC.GET_APP_VERSION, () => app.getVersion());
@@ -492,7 +516,10 @@ app.whenReady().then(() => {
   ipcMain.on(IPC.REPLAY_ONBOARDING, () => companion.replayOnboarding());
   ipcMain.on(IPC.COMPLETE_ONBOARDING, () => companion.completeOnboarding());
   ipcMain.on(IPC.SET_GROQ_MODEL, (_e, model) => companion.setGroqModel(model));
-  ipcMain.on(IPC.CLEAR_CONTEXT, () => companion.clearContext());
+  ipcMain.on(IPC.CLEAR_CONTEXT, () => {
+    companion.cancelTurn();
+    companion.clearContext();
+  });
   ipcMain.handle(IPC.COMPACT_CONTEXT, () => companion.compactContext());
   ipcMain.on(IPC.PLAY_VOICE_PREVIEW, (_e, voiceId) => { void companion.playVoicePreview(voiceId); });
   ipcMain.handle(IPC.GET_MEMORY_STATS, () => companion.getMemoryStats());
@@ -595,7 +622,7 @@ app.whenReady().then(() => {
   //      overlay so its `isCursorOnThisDisplay` state flips false; we
   //      stop sending updates to it until the cursor re-enters.
   let lastCursorTargetWcId: number | null = null;
-  setInterval(() => {
+  if (!isHyprland) setInterval(() => {
     if (!companion.getSettings().isClickyCursorEnabled) {
       // If we previously had a target, tell it to clear so a stale
       // companion cursor doesn't linger on the last screen.
@@ -620,8 +647,8 @@ app.whenReady().then(() => {
   // Perms poll lifecycle is hoisted to module scope above; togglePanel()
   // wires it to the panel window's show/hide events on first creation.
 
-  // Open the main window on first launch.
-  togglePanel();
+  if (process.argv.includes(CHAT_FLAG)) openChat();
+  else togglePanel();
 });
 
 app.on('will-quit', () => {
@@ -746,7 +773,29 @@ function syncOverlayBounds(display: Electron.Display): void {
   }
 }
 
+function syncHyprlandOverlays(): void {
+  const enabled = companion.getSettings().isClickyCursorEnabled;
+  for (const win of overlayWindows) {
+    if (win.isDestroyed()) continue;
+    const display = overlayDisplayByWebContents.get(win.webContents.id);
+    if (enabled && display && win.webContents.id === currentWalkthroughTargetWcId) {
+      win.showInactive();
+      placeWindow('Flicky Overlay', display.bounds).catch(logHyprlandError);
+    } else {
+      win.hide();
+    }
+  }
+}
+
+function logHyprlandError(err: unknown): void {
+  console.error('[Flicky] Hyprland command failed:', err);
+}
+
 function applyOverlayVisibility(enabled: boolean): void {
+  if (isHyprland) {
+    syncHyprlandOverlays();
+    return;
+  }
   for (const win of overlayWindows) {
     if (win.isDestroyed()) continue;
     if (enabled) {
@@ -769,13 +818,55 @@ function ensureStreamWindow(): BrowserWindow {
   streamWindow.on('close', (e) => {
     if (!isAppQuitting) {
       e.preventDefault();
-      streamWindow?.hide();
-      companion.setStreamVisibility('off');
+      closeChat();
     }
   });
-  streamWindow.on('moved', persistStreamBounds);
-  streamWindow.on('resized', persistStreamBounds);
+  if (!isHyprland) {
+    streamWindow.on('moved', persistStreamBounds);
+    streamWindow.on('resized', persistStreamBounds);
+  }
   return streamWindow;
+}
+
+function openChat(): void {
+  companion.setStreamVisibility('always');
+  const win = ensureStreamWindow();
+  win.show();
+  win.focus();
+  if (!isHyprland) return;
+  const [width, height] = win.getSize();
+  bottomRightCorner({ width, height }, CHAT_GAP)
+    .then((corner) => placeWindow('Flicky Stream', corner, { focus: true }))
+    .catch(logHyprlandError);
+}
+
+function closeChat(): void {
+  companion.cancelTurn();
+  companion.setStreamVisibility('off');
+}
+
+function toggleChat(): void {
+  if (streamWindow && !streamWindow.isDestroyed() && streamWindow.isFocused()) closeChat();
+  else openChat();
+}
+
+async function setChatOpacity(opacity: 0 | 1): Promise<void> {
+  if (!streamWindow || streamWindow.isDestroyed()) return;
+  await streamWindow.webContents
+    .executeJavaScript(`document.documentElement.style.opacity = '${opacity}'; undefined`)
+    .catch(() => {});
+}
+
+async function hideChatForCapture(): Promise<void> {
+  activeCaptures += 1;
+  if (!streamWindow || streamWindow.isDestroyed() || !streamWindow.isVisible()) return;
+  await setChatOpacity(0);
+  await new Promise((r) => setTimeout(r, CAPTURE_SETTLE_MS));
+}
+
+function showChatAfterCapture(): void {
+  activeCaptures -= 1;
+  if (activeCaptures === 0) void setChatOpacity(1);
 }
 
 function destroyStreamWindow(): void {

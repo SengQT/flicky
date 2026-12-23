@@ -13,28 +13,12 @@ const captureWorkletUrl = new URL('../audio-capture-worklet.js', import.meta.url
 const FOLLOW_OFFSET_X = 14;
 const FOLLOW_OFFSET_Y = 8;
 
-const POINTING_PHRASES = [
-  'right here!',
-  'found it!',
-  'this one!',
-  'over here!',
-  'look!',
-  'here it is!',
-  'this thing!',
-  'see this?',
-];
-
-function randomPhrase(): string {
-  return POINTING_PHRASES[Math.floor(Math.random() * POINTING_PHRASES.length)];
-}
-
 type CursorMode = 'following' | 'navigating' | 'holding' | 'returning';
 
 export function OverlayApp() {
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
   const [cursorPos, setCursorPos] = useState({ x: 0, y: 0 });
   const [currentStep, setCurrentStep] = useState<WalkthroughStep | null>(null);
-  const [pointingPhrase, setPointingPhrase] = useState('');
   const [cursorMode, setCursorMode] = useState<CursorMode>('following');
   const [companionPos, setCompanionPos] = useState({ x: 0, y: 0 });
   const [isCursorOnThisDisplay, setIsCursorOnThisDisplay] = useState(false);
@@ -332,7 +316,6 @@ export function OverlayApp() {
         }
         const step = stepsRef.current[i];
         if (!step) return;
-        setPointingPhrase(randomPhrase());
         setCurrentStep(step);
         const bounds = displayRef.current?.bounds;
         setCompanionPosSync({
@@ -354,6 +337,7 @@ export function OverlayApp() {
   }, [setCursorModeSync, setCompanionPosSync, startReturnAnimation]);
 
   useEffect(() => {
+    if (voiceState === 'processing') stopCurrentTts();
     if (voiceState === 'listening') {
       // User started a new turn — interrupt anything Flicky was saying.
       stopCurrentTts();
@@ -486,7 +470,7 @@ export function OverlayApp() {
                 </span>
               )}
               <span className="bubble-text">
-                {isMultiStep ? currentStep!.label : pointingPhrase}
+                {currentStep!.label}
               </span>
             </div>
           )}

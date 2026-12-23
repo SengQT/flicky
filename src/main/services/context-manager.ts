@@ -143,6 +143,9 @@ export class ContextManager {
   /** Pick whichever provider has a key, preferring the active Mind provider. */
   private async summarizeViaActiveProvider(prompt: string): Promise<string> {
     const mindProvider = settingsStore.get('mindProvider');
+    if (mindProvider === 'claude-code') {
+      throw new Error('Compacting is not available with Claude Code. Start a new chat instead.');
+    }
     const anthropicKey = getApiKey('anthropic');
     const openaiKey = getApiKey('openai');
 

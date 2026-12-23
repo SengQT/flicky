@@ -82,6 +82,9 @@ const api = {
 
   playVoicePreview: (voiceId: string): void => ipcRenderer.send(IPC.PLAY_VOICE_PREVIEW, voiceId),
 
+  ask: (text: string): void => ipcRenderer.send(IPC.ASK, text),
+  closeChat: (): void => ipcRenderer.send(IPC.CLOSE_CHAT),
+
   // ── Permissions ────────────────────────────────────────────────────
   getPermissions: (): Promise<PermissionStatus> => ipcRenderer.invoke(IPC.GET_PERMISSIONS),
   requestPermission: (kind: string): void => ipcRenderer.send(IPC.REQUEST_PERMISSION, kind),

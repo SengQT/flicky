@@ -1,5 +1,6 @@
 import { app, systemPreferences, shell, desktopCapturer, clipboard } from 'electron';
 import { ClaudeAPI } from './services/claude-api';
+import { ClaudeCode } from './services/claude-code';
 import { OpenAIAPI } from './services/openai-api';
 import { OllamaAPI } from './services/ollama-api';
 import { ElevenLabsTTS } from './services/elevenlabs-tts';
@@ -58,11 +59,14 @@ export interface CompanionCallbacks {
   onPlayAudio: (audioBuffer: Buffer) => void;
   onCursorVisibilityChanged: (enabled: boolean) => void;
   onStreamVisibilityChanged: (v: StreamVisibility) => void;
+  onCaptureStart: () => Promise<void>;
+  onCaptureEnd: () => void;
 }
 
 export class CompanionManager {
   private callbacks: CompanionCallbacks;
 
+  private claudeCode = new ClaudeCode();
   private claude: ClaudeAPI;
   private openai: OpenAIAPI;
   private ollama: OllamaAPI;
@@ -471,7 +475,11 @@ export class CompanionManager {
    * Per-step dwell scales with caption length so longer instructions
    * stay on screen long enough to read; floor of 2.6s, ceiling of 5.5s.
    */
-  private startWalkthrough(walkthrough: Walkthrough, isCurrent: () => boolean): void {
+  private startWalkthrough(
+    walkthrough: Walkthrough,
+    isCurrent: () => boolean,
+    opts: { keepLastStep: boolean },
+  ): void {
     this.clearWalkthroughTimers();
     this.callbacks.onWalkthrough(walkthrough);
 
@@ -489,6 +497,8 @@ export class CompanionManager {
       cursor += dwellFor(step.label);
     });
 
+    if (opts.keepLastStep) return;
+
     // After the last step has had its dwell, clear the walkthrough.
     const endTimer = setTimeout(() => {
       if (!isCurrent()) return;
@@ -498,7 +508,20 @@ export class CompanionManager {
     this.walkthroughTimers.push(endTimer);
   }
 
-  private async startRecording(): Promise<void> {
+  async ask(text: string): Promise<void> {
+    if (this.isRecording) return;
+    this.supersedeTurn();
+    this.callbacks.onTranscriptUpdate({ text, isFinal: true });
+    await this.answer(text);
+  }
+
+  cancelTurn(): void {
+    if (this.isRecording) return;
+    this.supersedeTurn();
+    this.setVoiceState('idle');
+  }
+
+  private supersedeTurn(): void {
     // Bump the turn and abort any in-flight work from the previous one
     // so the user's new message supersedes whatever Flicky was doing.
     this.turnId += 1;
@@ -509,6 +532,10 @@ export class CompanionManager {
     this.clearWalkthroughTimers();
     this.callbacks.onWalkthrough(null);
     this.callbacks.onWalkthroughStep(null);
+  }
+
+  private async startRecording(): Promise<void> {
+    this.supersedeTurn();
 
     this.isRecording = true;
     this.setVoiceState('listening');
@@ -537,6 +564,7 @@ export class CompanionManager {
   }
 
   private async stopRecordingAndProcess(): Promise<void> {
+    const myTurnId = this.turnId;
     this.isRecording = false;
     this.callbacks.onStopAudioCapture();
     analytics.trackPushToTalkReleased();
@@ -555,6 +583,7 @@ export class CompanionManager {
     } catch (err) {
       console.error('Transcription failed:', err);
       this.transcriptionProvider = null;
+      if (this.turnId !== myTurnId) return;
       this.setVoiceState('idle');
       this.callbacks.onError(
         `couldn't transcribe that — ${err instanceof Error ? err.message : String(err)}`,
@@ -562,6 +591,7 @@ export class CompanionManager {
       return;
     }
     this.transcriptionProvider = null;
+    if (this.turnId !== myTurnId) return;
 
     if (!result.text.trim()) {
       this.setVoiceState('idle');
@@ -569,15 +599,25 @@ export class CompanionManager {
     }
 
     this.callbacks.onTranscriptUpdate(result);
-    analytics.trackUserMessageSent(result.text);
+    await this.answer(result.text);
+  }
+
+  private async answer(text: string): Promise<void> {
+    analytics.trackUserMessageSent(text);
+    const myTurnId = this.turnId;
 
     this.setVoiceState('processing');
+    let screenshots: ScreenCapture[] = [];
     try {
-      this.lastScreenshots = await captureAllDisplays();
+      await this.callbacks.onCaptureStart();
+      screenshots = await captureAllDisplays();
     } catch (err) {
       console.error('Screen capture failed:', err);
-      this.lastScreenshots = [];
+    } finally {
+      this.callbacks.onCaptureEnd();
     }
+    if (this.turnId !== myTurnId) return;
+    this.lastScreenshots = screenshots;
     if (this.lastScreenshots.length === 0) {
       // Almost always means Screen Recording permission is missing on
       // macOS — desktopCapturer returns empty thumbnails in that case.
@@ -609,7 +649,7 @@ export class CompanionManager {
     }
 
     const settings = settingsStore.getAll();
-    const myTurnId = this.turnId;
+    const isGuide = settings.mindProvider === 'claude-code';
     const abort = new AbortController();
     this.currentAbort = abort;
     // Stay in 'processing' until TTS audio is ready to play (or the
@@ -639,7 +679,7 @@ export class CompanionManager {
         const cleanText = fullText.replace(TAG_STRIP_REGEX, '').trim();
         this.callbacks.onAiResponseComplete(cleanText);
 
-        await this.context.recordExchange(result.text, cleanText, {
+        await this.context.recordExchange(text, cleanText, {
           inputTokens: usage?.inputTokens,
           outputTokens: usage?.outputTokens,
         });
@@ -647,7 +687,7 @@ export class CompanionManager {
         this.emitMemoryStats();
 
         const entry = chatHistory.append({
-          userText: result.text,
+          userText: text,
           assistantText: cleanText,
         });
         this.callbacks.onChatEntryAdded(entry);
@@ -658,7 +698,7 @@ export class CompanionManager {
             `[Flicky] Walkthrough: ${walkthrough.steps.length} step(s) →`,
             walkthrough.steps.map((s) => `${s.step}/${s.total} "${s.label}"`).join(', '),
           );
-          this.startWalkthrough(walkthrough, isCurrent);
+          this.startWalkthrough(walkthrough, isCurrent, { keepLastStep: isGuide });
           analytics.trackElementPointed(
             walkthrough.steps.length > 1
               ? `${walkthrough.steps[0].label} (+${walkthrough.steps.length - 1} more)`
@@ -671,7 +711,7 @@ export class CompanionManager {
         // the native typer; otherwise we fall back to clipboard handoff.
         // typeText() returns false on any failure so the user is never
         // left with no way to act on the request.
-        const typeTexts = parseTypeTags(fullText);
+        const typeTexts = isGuide ? [] : parseTypeTags(fullText);
         for (const text of typeTexts) {
           if (!text) continue;
           const preview = text.length > 50 ? `${text.slice(0, 50)}…` : text;
@@ -724,9 +764,18 @@ export class CompanionManager {
       signal: abort.signal,
     };
 
-    if (settings.mindProvider === 'openai') {
+    if (isGuide) {
+      await this.claudeCode.streamChat(
+        text,
+        this.lastScreenshots,
+        this.context.getMessagesForSend(),
+        settings.selectedModel,
+        abort.signal,
+        mindCallbacks,
+      );
+    } else if (settings.mindProvider === 'openai') {
       await this.openai.streamChat(
-        result.text,
+        text,
         this.lastScreenshots,
         this.context.getMessagesForSend(),
         settings.selectedOpenAIModel,
@@ -752,7 +801,7 @@ export class CompanionManager {
       }
       const fullModelId = conn.prefixId ? `${conn.prefixId}${model}` : model;
       await this.ollama.streamChat(
-        result.text,
+        text,
         this.lastScreenshots,
         this.context.getMessagesForSend(),
         fullModelId,
@@ -763,7 +812,7 @@ export class CompanionManager {
       );
     } else {
       await this.claude.streamChat(
-        result.text,
+        text,
         this.lastScreenshots,
         this.context.getMessagesForSend(),
         settings.selectedModel,

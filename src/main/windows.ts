@@ -1,5 +1,6 @@
 import { app, BrowserWindow, Display, screen } from 'electron';
 import path from 'path';
+import { isHyprland } from './services/hyprland';
 import { DISPLAY_INFO_ARG_PREFIX, type DisplayInfo, type StreamWindowBounds } from '../shared/types';
 
 const isDev = !app.isPackaged && process.env.VITE_DEV_SERVER === '1';
@@ -85,7 +86,7 @@ export function createOverlayWindow(display: Display): BrowserWindow {
     y,
     width,
     height,
-    show: true,
+    show: !isHyprland,
     frame: false,
     resizable: false,
     movable: false,
@@ -196,8 +197,8 @@ export function createStreamWindow(
 function defaultStreamBounds(): StreamWindowBounds {
   const primary = screen.getPrimaryDisplay();
   const { workArea } = primary;
-  const width = 380;
-  const height = 320;
+  const width = 400;
+  const height = 460;
   // Anchor to the bottom-right corner of the primary work area with a
   // small gutter, so on first launch users can find it easily.
   return {

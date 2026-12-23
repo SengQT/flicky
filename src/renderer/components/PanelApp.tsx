@@ -53,7 +53,9 @@ export function PanelApp() {
 
   const { apiKeyStatus } = settings;
   const mindNeeds =
-    settings.mindProvider === 'openai'
+    settings.mindProvider === 'claude-code'
+      ? false
+      : settings.mindProvider === 'openai'
       ? !apiKeyStatus.openai
       : settings.mindProvider === 'ollama'
         ? !(settings.localConnections ?? []).some((c) => c.enabled)

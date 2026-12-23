@@ -58,15 +58,16 @@ export function MindTab({ settings }: MindTabProps) {
   const [providerOpen, setProviderOpen] = useState(false);
 
   const provider = settings.mindProvider;
+  const isClaudeCode = provider === 'claude-code';
   const isAnthropic = provider === 'anthropic';
   const isOpenAI = provider === 'openai';
   const isOllama = provider === 'ollama';
   const setTone = (t: ReplyTone) => window.flicky.setReplyTone(t);
   const setDepth = (d: ReasoningDepth) => window.flicky.setReasoningDepth(d);
 
-  const providerLabel = isAnthropic ? 'Anthropic' : isOpenAI ? 'OpenAI' : 'Local';
-  const providerLogoText = isAnthropic ? 'A' : isOpenAI ? 'Ai' : '⬡';
-  const providerLogoClass = isAnthropic ? '' : isOpenAI ? 'openai' : 'local';
+  const providerLabel = isClaudeCode ? 'Claude Code' : isAnthropic ? 'Anthropic' : isOpenAI ? 'OpenAI' : 'Local';
+  const providerLogoText = isClaudeCode || isAnthropic ? 'A' : isOpenAI ? 'Ai' : '⬡';
+  const providerLogoClass = isClaudeCode || isAnthropic ? '' : isOpenAI ? 'openai' : 'local';
 
   return (
     <>
@@ -97,6 +98,7 @@ export function MindTab({ settings }: MindTabProps) {
           <div className="voice-list" style={{ marginTop: 8 }}>
             {(
               [
+                { id: 'claude-code', label: 'Claude Code', sub: 'Your Claude Code login · no API key' },
                 { id: 'anthropic', label: 'Anthropic', sub: 'Claude Sonnet / Opus · built-in web search' },
                 { id: 'openai', label: 'OpenAI', sub: 'GPT-5 · GPT-4o · reasoning effort' },
                 { id: 'ollama', label: 'Local', sub: 'Ollama · LM Studio · vLLM · any OpenAI-compatible endpoint' },
@@ -160,7 +162,7 @@ export function MindTab({ settings }: MindTabProps) {
           <div className="section">
             <div className="section-title" style={{ marginBottom: 14 }}>Model</div>
             <div className="model-list">
-              {isAnthropic
+              {isClaudeCode || isAnthropic
                 ? CLAUDE_MODELS.map((m) => (
                     <button
                       key={m.id}

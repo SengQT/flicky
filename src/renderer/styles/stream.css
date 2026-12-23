@@ -8,12 +8,9 @@ html, body, #root {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: rgba(15, 15, 17, 0.78);
-  backdrop-filter: blur(22px) saturate(140%);
-  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  background: rgba(15, 15, 17, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 14px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
   color: #e7e7ea;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   overflow: hidden;
@@ -41,7 +38,8 @@ html, body, #root {
 .stream-head .btn {
   -webkit-app-region: no-drag;
   background: transparent;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  min-height: 24px;
   color: rgba(231, 231, 234, 0.7);
   font-size: 11px;
   padding: 3px 8px;
@@ -92,6 +90,8 @@ html, body, #root {
 
 .stream-user {
   color: #7dd3fc;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .stream-ai {
@@ -100,10 +100,14 @@ html, body, #root {
   word-break: break-word;
 }
 
+.stream-ai.failed {
+  color: #ffb4a8;
+}
+
 .stream-empty {
   padding: 18px 14px;
   font-size: 12px;
-  color: rgba(231, 231, 234, 0.5);
+  color: rgba(231, 231, 234, 0.7);
   text-align: center;
   user-select: none;
 }
@@ -203,4 +207,86 @@ html, body, #root {
 .walkthrough-step.done .walkthrough-label {
   text-decoration: line-through;
   text-decoration-color: rgba(255, 255, 255, 0.25);
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.composer textarea {
+  field-sizing: content;
+  width: 100%;
+  max-block-size: 6lh;
+  padding: 8px 10px;
+  resize: none;
+  color: #e7e7ea;
+  font: inherit;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 8px;
+  user-select: text;
+}
+.composer textarea::placeholder {
+  color: rgba(231, 231, 234, 0.6);
+}
+.composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.composer-actions button {
+  min-height: 32px;
+  padding: 0 14px;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.composer-actions .next {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.composer-actions .send {
+  background: #2563eb;
+}
+.composer-actions button:disabled,
+.stream-head .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.stream-root :focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 1px;
+}
+.stream-root .stream-body:focus-visible {
+  outline-offset: -2px;
+}
+.retry {
+  min-height: 28px;
+  margin-top: 6px;
+  padding: 0 12px;
+  color: #fff;
+  font: inherit;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret {
+    animation: none;
+  }
 }
