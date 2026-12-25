@@ -1,7 +1,6 @@
-import { app, BrowserWindow, Display, screen } from 'electron';
+import { app, BrowserWindow, screen } from 'electron';
 import path from 'path';
-import { isHyprland } from './services/hyprland';
-import { DISPLAY_INFO_ARG_PREFIX, type DisplayInfo, type StreamWindowBounds } from '../shared/types';
+import type { StreamWindowBounds } from '../shared/types';
 
 const isDev = !app.isPackaged && process.env.VITE_DEV_SERVER === '1';
 
@@ -59,92 +58,19 @@ export function createPanelWindow(): BrowserWindow {
   return win;
 }
 
-/**
- * Maps each overlay's webContents id back to the Display it covers, so
- * `ipcMain.handle('get-display-info')` in main/index.ts can answer the
- * renderer's request based on which window the IPC came from. Solved
- * the race where the renderer's display-info listener attaches after
- * the one-shot push has already fired.
- */
-export const overlayDisplayByWebContents = new Map<number, Display>();
-
-function toDisplayInfo(display: Display): DisplayInfo {
-  return {
-    id: display.id,
-    bounds: display.bounds,
-    scaleFactor: display.scaleFactor,
-  };
-}
-
-/** A transparent, click-through overlay covering one display. */
-export function createOverlayWindow(display: Display): BrowserWindow {
-  const { x, y, width, height } = display.bounds;
-  const displayInfo = toDisplayInfo(display);
-
+export function createAudioWindow(): BrowserWindow {
   const win = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    show: !isHyprland,
-    frame: false,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    skipTaskbar: true,
-    transparent: true,
-    alwaysOnTop: true,
-    hasShadow: false,
-    focusable: false,
+    show: false,
+    title: 'Flicky Audio',
     webPreferences: {
       preload: getPreloadPath(),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
-      // Hand the renderer its coordinate space up front. The IPC push
-      // below can land before React has attached its listener, so the
-      // overlay needs a value it can read synchronously on mount.
-      //
-      // Safe as plain JSON only because every DisplayInfo field is
-      // numeric, so the serialized value can never contain a space.
-      // Windows splits additionalArguments on spaces — if this type ever
-      // grows a string field (a display label, say), base64 it first.
-      additionalArguments: [DISPLAY_INFO_ARG_PREFIX + JSON.stringify(displayInfo)],
+      backgroundThrottling: false,
     },
   });
-
-  // Click-through: let mouse events pass to windows underneath
-  win.setIgnoreMouseEvents(true, { forward: true });
-
-  // Keep overlay above everything
-  win.setAlwaysOnTop(true, 'screen-saver');
-
-  // Visible on all workspaces / virtual desktops
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-
-  loadPage(win, 'overlay');
-
-  // Track which display this overlay covers so main can route cursor /
-  // walkthrough events to the right window and answer bounds changes.
-  // Capture the webContents id up front — by the time `closed` fires,
-  // the webContents has been destroyed and accessing `.id` throws.
-  const wcId = win.webContents.id;
-  overlayDisplayByWebContents.set(wcId, display);
-  win.on('closed', () => {
-    overlayDisplayByWebContents.delete(wcId);
-  });
-
-  // Belt-and-braces: the preload already reads this same snapshot out of
-  // argv on every load, including reloads, so this send is redundant
-  // rather than an update path. It stays as a cheap safety net in case
-  // the argv read ever fails. Bounds changes do NOT arrive here — the
-  // window is destroyed and recreated by rebuildOverlays instead.
-  win.webContents.on('did-finish-load', () => {
-    win.webContents.send('display-info', displayInfo);
-  });
-
+  loadPage(win, 'audio');
   return win;
 }
 

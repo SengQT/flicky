@@ -36,7 +36,6 @@ export interface StoredSettings {
   groqTranscriptionModel: GroqTranscriptionModel;
   transcriptionProvider: TranscriptionProviderType;
 
-  isClickyCursorEnabled: boolean;
   launchAtLogin: boolean;
   pushToTalkShortcut: string;
   pttMode: PttMode;
@@ -64,7 +63,6 @@ const DEFAULTS: StoredSettings = {
   groqTranscriptionModel: 'whisper-large-v3-turbo',
   transcriptionProvider: 'groq',
 
-  isClickyCursorEnabled: true,
   launchAtLogin: false,
   pushToTalkShortcut: 'Ctrl+Alt+X',
   // Default to 'toggle' on macOS because Electron's globalShortcut on

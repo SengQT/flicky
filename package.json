@@ -1,7 +1,7 @@
 {
   "name": "flicky",
   "version": "1.2.1",
-  "description": "Cross-platform AI companion — voice-driven, screen-aware assistant with a pointing cursor overlay",
+  "description": "Cross-platform AI companion — screen-aware assistant with typed and voice chat",
   "main": "dist/main/main/index.js",
   "author": {
     "name": "Flicky Contributors",
@@ -26,8 +26,7 @@
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
-    "@nut-tree-fork/nut-js": "^4.2.6",
-    "posthog-node": "^4.0.0"
+    "@nut-tree-fork/nut-js": "^4.2.6"
   },
   "devDependencies": {
     "@electron/notarize": "^2.5.0",

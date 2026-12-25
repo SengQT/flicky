@@ -1,6 +1,6 @@
 # Flicky
 
-A voice-driven, screen-aware AI companion that lives in the corner of your screen. Hold a hotkey, talk to it, and a little blue cursor flies across your display to point at whatever it's referring to.
+A voice-driven, screen-aware AI companion that lives in the corner of your screen. Type or hold a hotkey and talk, and it answers using what is on your screen.
 
 > **Inspired by [Clicky](https://www.clicky.so/)** by [Farza](https://github.com/farzaa) ([github.com/farzaa/clicky](https://github.com/farzaa/clicky)).
 > Clicky is the original idea — a macOS-only Swift app. Flicky is an independent reimagining built from scratch in Electron so the same experience can run on **Windows, macOS, and Linux**. All credit for the original concept, the pointing-cursor interaction, and the "vibe" goes to Farza. If you're on a Mac, go check out the original — it's great.
@@ -17,10 +17,9 @@ A voice-driven, screen-aware AI companion that lives in the corner of your scree
 - **Customizable push-to-talk shortcut** — capture any key combination from the UI; the global shortcut re-registers live.
 - **Three transcription options** — Groq Whisper Large v3 / v3 Turbo with one-click switching.
 - **Multiple reasoning depths** — off / low / medium / high "extended thinking" toggle.
-- **Multi-display aware overlay** — the blue cursor follows your real mouse across monitors.
 - **Provider key management** — separate, encrypted local storage for each provider's API key with one-click validation.
 
-The core loop — hold the hotkey, ask anything, see the blue cursor point — is faithful to Farza's original.
+The pointing cursor from the original has been removed from this fork.
 
 ---
 

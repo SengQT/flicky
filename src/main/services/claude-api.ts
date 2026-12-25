@@ -6,7 +6,7 @@ import type {
   ReplyTone,
 } from '../../shared/types';
 import { getApiKey } from './key-store';
-import { buildSystemPrompt } from './prompts';
+import { buildSystemPrompt, screenLabel } from './prompts';
 
 const ANTHROPIC_API_URL = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
@@ -59,7 +59,7 @@ export class ClaudeAPI {
 
     const imageLabels = screenshots.map((sc, i) => ({
       type: 'text' as const,
-      text: `[screen${i}] image is ${sc.imageWidth}x${sc.imageHeight} pixels. top-left is (0,0), bottom-right is (${sc.imageWidth},${sc.imageHeight}). use these pixel coordinates for POINT tags.${sc.isCursorScreen ? ' (this is the active screen — user cursor is here)' : ''}`,
+      text: screenLabel(i, sc),
     }));
 
     const mediaContent: Array<Record<string, unknown>> = [];

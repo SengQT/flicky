@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type {
-  ChatEntry,
-  TranscriptionResult,
-  VoiceState,
-  Walkthrough,
+import {
+  NEXT_MESSAGE,
+  type ChatEntry,
+  type TranscriptionResult,
+  type VoiceState,
 } from '../../shared/types';
+import { stripTypeTags } from '../../shared/type-tags';
 
 interface Turn {
   id: string;
@@ -15,10 +16,8 @@ interface Turn {
   failed?: boolean;
 }
 
-const NEXT_MESSAGE = 'Done. What is the next step?';
 const DRAFT_KEY = 'flicky-draft';
 const PIN_THRESHOLD_PX = 24;
-const TAG_REGEX = /\[(?:POINT|TYPE):[^\]]*\]?/g;
 
 function makeId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -34,8 +33,6 @@ function makeId(): string {
 export function StreamApp() {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [voiceState, setVoiceState] = useState<VoiceState>('idle');
-  const [walkthrough, setWalkthrough] = useState<Walkthrough | null>(null);
-  const [activeStep, setActiveStep] = useState<number | null>(null);
   const [draft, setDraft] = useState(() => localStorage.getItem(DRAFT_KEY) ?? '');
   const pinnedRef = useRef(true);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -117,23 +114,12 @@ export function StreamApp() {
       currentIdRef.current = null;
     });
 
-    const unsubWalkthrough = window.flicky.onWalkthrough((w) => {
-      setWalkthrough(w);
-      if (!w) setActiveStep(null);
-    });
-
-    const unsubWalkthroughStep = window.flicky.onWalkthroughStep((i) => {
-      setActiveStep(i);
-    });
-
     return () => {
       unsubState();
       unsubTranscript();
       unsubChunk();
       unsubComplete();
       unsubError();
-      unsubWalkthrough();
-      unsubWalkthroughStep();
     };
   }, []);
 
@@ -240,38 +226,6 @@ export function StreamApp() {
         tabIndex={0}
         onScroll={trackScroll}
       >
-        {walkthrough && walkthrough.steps.length > 1 && (
-          <div className="walkthrough-card">
-            <div className="walkthrough-head">
-              <span className="walkthrough-title">Walkthrough</span>
-              <span className="walkthrough-progress">
-                {activeStep === null
-                  ? `${walkthrough.steps.length} step${walkthrough.steps.length === 1 ? '' : 's'}`
-                  : `step ${activeStep + 1} of ${walkthrough.steps.length}`}
-              </span>
-            </div>
-            <ol className="walkthrough-steps">
-              {walkthrough.steps.map((s, i) => {
-                const state =
-                  activeStep === null
-                    ? 'pending'
-                    : i < activeStep
-                      ? 'done'
-                      : i === activeStep
-                        ? 'active'
-                        : 'pending';
-                return (
-                  <li key={i} className={`walkthrough-step ${state}`}>
-                    <span className="walkthrough-num">
-                      {state === 'done' ? '✓' : i + 1}
-                    </span>
-                    <span className="walkthrough-label">{s.label}</span>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
-        )}
         {turns.length === 0 ? (
           <div className="stream-empty">
             Tell me what you want to do. I look at your screen when you send, then show you one
@@ -286,7 +240,7 @@ export function StreamApp() {
                 Flicky
               </div>
               <div className={`stream-ai ${t.failed ? 'failed' : ''}`}>
-                {t.ai.replace(TAG_REGEX, '').trim() || (t.streaming ? '' : 'Stopped')}
+                {stripTypeTags(t.ai) || (t.streaming ? '' : 'Stopped')}
                 {t.streaming && <span className="stream-caret" />}
               </div>
               {t.failed && t === lastTurn && (

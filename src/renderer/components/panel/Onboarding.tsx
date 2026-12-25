@@ -205,8 +205,8 @@ function WelcomeStep({ onNext }: { onNext: () => void }) {
       <div className="ob-hero-icon"><CursorIcon size={64} /></div>
       <h1 className="ob-h1">Hi, I&apos;m Flicky<em>.</em></h1>
       <p className="ob-lead">
-        A voice assistant that can see your screen. Hold a shortcut, ask a question, and a
-        little blue cursor flies over to point at whatever I&apos;m talking about.
+        A voice assistant that can see your screen. Hold a shortcut, ask a question,
+        and I answer using what is on it.
       </p>
       <ul className="ob-bullets">
         <li>

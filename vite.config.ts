@@ -16,11 +16,11 @@ export default defineConfig({
     rollupOptions: {
       input: {
         panel: path.resolve(__dirname, 'src/renderer/panel.html'),
-        overlay: path.resolve(__dirname, 'src/renderer/overlay.html'),
+        audio: path.resolve(__dirname, 'src/renderer/audio.html'),
         stream: path.resolve(__dirname, 'src/renderer/stream.html'),
       },
       output: {
-        // Three independent renderer entries (panel/overlay/stream) all
+        // Three independent renderer entries (panel/audio/stream) all
         // pull react + react-dom + jsx-runtime. Without manualChunks
         // each bundle inlines its own copy, so the installer ships
         // React three times. Pull shared deps into a single chunk that

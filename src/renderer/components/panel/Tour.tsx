@@ -11,7 +11,7 @@ export function Tour({ shortcut, onNavigate }: TourProps) {
       <header className="tour-head">
         <div>
           <h2 className="tour-heading">How Flicky works</h2>
-          <p className="tour-sub">Four things to know. Takes about thirty seconds.</p>
+          <p className="tour-sub">Three things to know. Takes about thirty seconds.</p>
         </div>
       </header>
 
@@ -47,17 +47,6 @@ export function Tour({ shortcut, onNavigate }: TourProps) {
 
         <li className="tour-step">
           <div className="tour-num">03</div>
-          <div className="tour-body">
-            <h3>The blue cursor points things out.</h3>
-            <p>
-              When Flicky wants to show you where something is, a small blue pointer flies to
-              that exact spot on the screen and hovers there while the answer plays.
-            </p>
-          </div>
-        </li>
-
-        <li className="tour-step">
-          <div className="tour-num">04</div>
           <div className="tour-body">
             <h3>Everything stays local.</h3>
             <p>

@@ -2,10 +2,6 @@ import { desktopCapturer, screen } from 'electron';
 import type { ScreenCapture } from '../../shared/types';
 import { captureCursorDisplay, isHyprland } from './hyprland';
 
-// Bumped from 1280 → 1600. Higher res = more pixel precision when the
-// model reports POINT coordinates, at the cost of ~50% more image tokens
-// per turn. With cursor-only capture this stays well under the per-image
-// limits for both Anthropic and OpenAI vision models.
 const MAX_DIMENSION = 1600;
 const JPEG_QUALITY = 82;
 
@@ -89,10 +85,6 @@ async function captureOnce(
     const thumbnail = source.thumbnail;
     const size = thumbnail.getSize();
 
-    // On Windows/Linux with display scaling, the thumbnail is in physical
-    // pixels but display.bounds is in logical pixels. We need to produce an
-    // image whose pixel dimensions map 1:1 to the logical display bounds so
-    // that Claude's pixel coordinates translate directly to OS coordinates.
     const scaleFactor = display.scaleFactor || 1;
     const logicalWidth = display.bounds.width;
     const logicalHeight = display.bounds.height;
@@ -131,10 +123,6 @@ async function captureOnce(
 
     captures.push({
       dataBase64: jpegBuffer.toString('base64'),
-      displayId: display.id,
-      imageWidth: targetWidth,
-      imageHeight: targetHeight,
-      displayBounds: bounds,
       isCursorScreen,
     });
   }

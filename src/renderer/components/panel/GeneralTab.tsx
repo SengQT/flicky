@@ -67,7 +67,7 @@ export function GeneralTab({ settings, memory }: GeneralTabProps) {
       <h1 className="main-h1">
         General<em>.</em>
       </h1>
-      <p className="main-lead">Shortcuts, memory, and the companion cursor.</p>
+      <p className="main-lead">Shortcuts, memory, and startup.</p>
 
       <div className="section">
         <div className="section-title" style={{ marginBottom: 10 }}>Shortcut</div>
@@ -178,17 +178,6 @@ export function GeneralTab({ settings, memory }: GeneralTabProps) {
 
       <div className="section">
         <div className="section-title" style={{ marginBottom: 4 }}>Companion</div>
-        <div className="row">
-          <div className="row-main">
-            <div className="row-t">Show cursor</div>
-            <div className="row-s">blue pointer that flies to things Flicky mentions</div>
-          </div>
-          <button
-            className={`toggle ${settings.isClickyCursorEnabled ? 'on' : ''}`}
-            onClick={() => window.flicky.toggleCursor(!settings.isClickyCursorEnabled)}
-            aria-label="Toggle cursor"
-          />
-        </div>
         <div className="row">
           <div className="row-main">
             <div className="row-t">Allow Flicky to type for you</div>

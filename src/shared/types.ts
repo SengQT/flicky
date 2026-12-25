@@ -2,11 +2,6 @@
 
 export type VoiceState = 'idle' | 'listening' | 'processing' | 'responding';
 
-export type BuddyNavigationMode =
-  | 'followingCursor'
-  | 'navigatingToTarget'
-  | 'pointingAtTarget';
-
 // ── Transcription ──────────────────────────────────────────────────────
 
 export type TranscriptionProviderType = 'groq' | 'openai' | 'native';
@@ -20,29 +15,10 @@ export interface TranscriptionResult {
   isFinal: boolean;
 }
 
-// ── Overlay / Displays ─────────────────────────────────────────────────
-
-export interface DisplayInfo {
-  id: number;
-  bounds: { x: number; y: number; width: number; height: number };
-  scaleFactor: number;
-}
-
-/**
- * Prefix used to hand an overlay window its display info through
- * `webPreferences.additionalArguments`, so the renderer can read it
- * synchronously at startup instead of racing an IPC message.
- */
-export const DISPLAY_INFO_ARG_PREFIX = '--flicky-display-info=';
-
 // ── Screen Capture ─────────────────────────────────────────────────────
 
 export interface ScreenCapture {
   dataBase64: string;
-  displayId: number;
-  imageWidth: number;
-  imageHeight: number;
-  displayBounds: { x: number; y: number; width: number; height: number };
   isCursorScreen: boolean;
 }
 
@@ -51,6 +27,8 @@ export interface ScreenCapture {
 export type ClaudeModel = 'claude-sonnet-4-6' | 'claude-opus-4-6';
 
 export type OpenAIModel = 'gpt-5' | 'gpt-5-mini' | 'gpt-4o';
+
+export const NEXT_MESSAGE = 'Done. What is the next step?';
 
 /** Which service backs the Mind (reasoning) capability. */
 export type MindProvider = 'claude-code' | 'anthropic' | 'openai' | 'ollama';
@@ -67,40 +45,6 @@ export type PttMode = 'hold' | 'toggle';
 export interface ConversationTurn {
   role: 'user' | 'assistant';
   content: string;
-}
-
-// ── Element Pointing ───────────────────────────────────────────────────
-
-export interface DetectedElement {
-  x: number;
-  y: number;
-  label: string;
-  screenIndex: number;
-}
-
-export interface WalkthroughStep extends DetectedElement {
-  /** 1-based position in the walkthrough sequence. */
-  step: number;
-  /** Total number of steps in the walkthrough. */
-  total: number;
-}
-
-export interface Walkthrough {
-  steps: WalkthroughStep[];
-}
-
-/**
- * A request from the model to type text into whatever field the user
- * has focused. Currently fulfilled via clipboard handoff (text copied
- * to clipboard, user presses ⌘V); a future "auto-type" mode will use
- * a native key-event hook to type directly when the user has opted in.
- */
-export interface TypeRequest {
-  text: string;
-  /** What was typed/copied — surfaced in the toast UI for confirmation. */
-  preview: string;
-  /** True when the text was actually auto-typed; false when copied. */
-  autoTyped: boolean;
 }
 
 // ── Local Connections (Ollama / OpenAI-compatible local endpoints) ─────
@@ -236,7 +180,6 @@ export interface FlickySettings {
   transcriptionProvider: TranscriptionProviderType;
 
   // General
-  isClickyCursorEnabled: boolean;
   launchAtLogin: boolean;
   pushToTalkShortcut: string;
   /**
@@ -289,7 +232,6 @@ export const DEFAULT_SETTINGS: FlickySettings = {
   groqTranscriptionModel: 'whisper-large-v3-turbo',
   transcriptionProvider: 'groq',
 
-  isClickyCursorEnabled: true,
   launchAtLogin: false,
   pushToTalkShortcut: 'Ctrl+Alt+X',
   pttMode: 'hold',
@@ -312,11 +254,6 @@ export const IPC = {
   TRANSCRIPT_UPDATE: 'transcript-update',
   AI_RESPONSE_CHUNK: 'ai-response-chunk',
   AI_RESPONSE_COMPLETE: 'ai-response-complete',
-  ELEMENT_DETECTED: 'element-detected',
-  WALKTHROUGH: 'walkthrough',
-  WALKTHROUGH_STEP: 'walkthrough-step',
-  TYPE_FULFILLED: 'type-fulfilled',
-  CURSOR_POSITION: 'cursor-position',
   SETTINGS_CHANGED: 'settings-changed',
   PERMISSION_STATUS: 'permission-status',
   MEMORY_STATS: 'memory-stats',
@@ -357,7 +294,6 @@ export const IPC = {
   SET_VOICE_STABILITY: 'set-voice-stability',
   SET_SPEAK_REPLIES: 'set-speak-replies',
   SET_GROQ_MODEL: 'set-groq-model',
-  TOGGLE_CURSOR: 'toggle-cursor',
   SET_LAUNCH_AT_LOGIN: 'set-launch-at-login',
   SET_PUSH_TO_TALK_SHORTCUT: 'set-push-to-talk-shortcut',
   SET_PTT_MODE: 'set-ptt-mode',

@@ -89,10 +89,6 @@ export async function captureCursorDisplay(
   return [
     {
       dataBase64: jpeg.toString('base64'),
-      displayId: display.id,
-      imageWidth: width,
-      imageHeight: height,
-      displayBounds: bounds,
       isCursorScreen: true,
     },
   ];

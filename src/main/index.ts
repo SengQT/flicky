@@ -1,11 +1,10 @@
-import { app, BrowserWindow, Tray, Menu, globalShortcut, screen, ipcMain, shell, nativeImage } from 'electron';
+import { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, nativeImage, Notification } from 'electron';
 import path from 'path';
 import { CompanionManager } from './companion-manager';
 import {
   createPanelWindow,
-  createOverlayWindow,
+  createAudioWindow,
   createStreamWindow,
-  overlayDisplayByWebContents,
 } from './windows';
 import { IPC, type StreamVisibility, type StreamWindowBounds, type LocalConnection } from '../shared/types';
 import { AUDIO_IPC } from './services/audio-capture';
@@ -16,6 +15,8 @@ import { validateApiKey, validateStoredApiKey } from './services/key-validation'
 import { OllamaAPI } from './services/ollama-api';
 import { initGpuGuard, confirmGpuHealthy } from './services/gpu-guard';
 import { bottomRightCorner, isHyprland, placeWindow } from './services/hyprland';
+import { startDocker, stopDocker } from './services/docker-service';
+import { activeConnection, startFlickyModel, stopFlickyModel } from './services/local-model';
 import { randomUUID } from 'crypto';
 
 const CHAT_FLAG = '--chat';
@@ -62,15 +63,11 @@ if (gotLock) {
 let tray: Tray | null = null;
 let panelWindow: BrowserWindow | null = null;
 let activeCaptures = 0;
-let overlayWindows: BrowserWindow[] = [];
+let audioWindow: BrowserWindow | null = null;
 let streamWindow: BrowserWindow | null = null;
 let companion: CompanionManager;
 let isAppQuitting = false;
 let lastVoiceState = 'idle';
-/** Whether a walkthrough is currently playing (steps 1..N animating). */
-let walkthroughActive = false;
-/** webContents.id of the overlay receiving the active walkthrough. */
-let currentWalkthroughTargetWcId: number | null = null;
 /** Perms-poll lifecycle, controlled by panel visibility. */
 let permsTimer: ReturnType<typeof setInterval> | null = null;
 const startPermsPoll = (): void => {
@@ -152,41 +149,10 @@ function sendToPanel(channel: string, ...args: unknown[]): void {
   }
 }
 
-function sendToOverlays(channel: string, ...args: unknown[]): void {
-  for (const win of overlayWindows) {
-    if (!win.isDestroyed()) {
-      win.webContents.send(channel, ...args);
-    }
+function sendToAudio(channel: string, ...args: unknown[]): void {
+  if (audioWindow && !audioWindow.isDestroyed()) {
+    audioWindow.webContents.send(channel, ...args);
   }
-}
-
-/**
- * Pick a single overlay to receive an event. Used for things that must
- * not duplicate across displays — TTS audio playback being the canonical
- * case (broadcasting to all overlays plays the buffer once per display
- * and audibly doubles).
- */
-function sendToOneOverlay(channel: string, ...args: unknown[]): void {
-  const target = overlayWindows.find((w) => !w.isDestroyed());
-  if (target) target.webContents.send(channel, ...args);
-}
-
-function sendToOverlayById(wcId: number, channel: string, ...args: unknown[]): void {
-  const target = overlayWindows.find((w) => !w.isDestroyed() && w.webContents.id === wcId);
-  if (target) target.webContents.send(channel, ...args);
-}
-
-function findOverlayContainingPoint(pos: { x: number; y: number }): BrowserWindow | undefined {
-  return overlayWindows.find((w) => {
-    if (w.isDestroyed()) return false;
-    const display = overlayDisplayByWebContents.get(w.webContents.id);
-    if (!display) return false;
-    const b = display.bounds;
-    return (
-      pos.x >= b.x && pos.x < b.x + b.width &&
-      pos.y >= b.y && pos.y < b.y + b.height
-    );
-  });
 }
 
 function sendToStream(channel: string, ...args: unknown[]): void {
@@ -195,9 +161,14 @@ function sendToStream(channel: string, ...args: unknown[]): void {
   }
 }
 
+function reportError(message: string): void {
+  sendToPanel(IPC.AI_ERROR, message);
+  sendToStream(IPC.AI_ERROR, message);
+}
+
 function sendToAll(channel: string, ...args: unknown[]): void {
   sendToPanel(channel, ...args);
-  sendToOverlays(channel, ...args);
+  sendToAudio(channel, ...args);
   sendToStream(channel, ...args);
 }
 
@@ -213,7 +184,10 @@ app.whenReady().then(() => {
       sendToAll(IPC.VOICE_STATE_CHANGED, state);
       updateStreamForVoiceState(state);
     },
-    onTranscriptUpdate: (result) => sendToAll(IPC.TRANSCRIPT_UPDATE, result),
+    onTranscriptUpdate: (result) => {
+      sendToPanel(IPC.TRANSCRIPT_UPDATE, result);
+      sendToStream(IPC.TRANSCRIPT_UPDATE, result);
+    },
     onAiResponseChunk: (chunk) => {
       sendToPanel(IPC.AI_RESPONSE_CHUNK, chunk);
       sendToStream(IPC.AI_RESPONSE_CHUNK, chunk);
@@ -222,69 +196,14 @@ app.whenReady().then(() => {
       sendToPanel(IPC.AI_RESPONSE_COMPLETE, text);
       sendToStream(IPC.AI_RESPONSE_COMPLETE, text);
     },
-    onError: (message) => {
-      sendToPanel(IPC.AI_ERROR, message);
-      sendToStream(IPC.AI_ERROR, message);
-    },
-    onWalkthrough: (w) => {
-      walkthroughActive = !!w;
-      // The walkthrough plays on exactly one display — the cursor
-      // display at the time of capture. Compute that target overlay
-      // up front and only send WALKTHROUGH / WALKTHROUGH_STEP to it.
-      // The other overlays would have ignored the events anyway via
-      // their `isStepOnThisDisplay` check; skipping the IPC saves
-      // wakeups on idle screens.
-      if (w && w.steps.length > 0) {
-        const first = w.steps[0];
-        const target = findOverlayContainingPoint({ x: first.x, y: first.y });
-        currentWalkthroughTargetWcId = target?.webContents.id ?? null;
-      } else {
-        currentWalkthroughTargetWcId = null;
-      }
-      if (currentWalkthroughTargetWcId !== null) {
-        sendToOverlayById(currentWalkthroughTargetWcId, IPC.WALKTHROUGH, w);
-      } else if (!w) {
-        // On clear with no known target, broadcast so any overlay holding
-        // stale walkthrough state resets cleanly.
-        sendToOverlays(IPC.WALKTHROUGH, w);
-      }
-      sendToStream(IPC.WALKTHROUGH, w);
-      if (isHyprland) syncHyprlandOverlays();
-      // Keep the stream visible across the walkthrough in 'responses' mode,
-      // even after voice state has returned to idle. When the walkthrough
-      // ends we re-evaluate based on the current voice state.
-      if (w) applyStreamVisibility(companion.getSettings().streamVisibility);
-      else updateStreamForVoiceState(lastVoiceState);
-    },
-    onWalkthroughStep: (i) => {
-      if (currentWalkthroughTargetWcId !== null) {
-        sendToOverlayById(currentWalkthroughTargetWcId, IPC.WALKTHROUGH_STEP, i);
-      }
-      sendToStream(IPC.WALKTHROUGH_STEP, i);
-      // The walkthrough scheduler emits step `null` after the last step
-      // dwell, just before emitting walkthrough(null). Clear the
-      // active flag here too so a status reader doesn't briefly observe
-      // walkthroughActive=true with no current step.
-      if (i === null) walkthroughActive = false;
-    },
-    onTypeFulfilled: (req) => {
-      // Toast goes on a single overlay (cursor display) so the user
-      // sees one notification, not one per monitor.
-      sendToOneOverlay(IPC.TYPE_FULFILLED, req);
-      sendToStream(IPC.TYPE_FULFILLED, req);
-    },
+    onError: reportError,
+    onTextCopied: notifyTextCopied,
     onSettingsChanged: (s) => sendToPanel(IPC.SETTINGS_CHANGED, s),
     onMemoryStatsChanged: (stats) => sendToPanel(IPC.MEMORY_STATS, stats),
     onChatEntryAdded: (entry) => sendToPanel(IPC.CHAT_ENTRY_ADDED, entry),
-    // Mic capture must NEVER fan out across overlays — each overlay
-    // would open its own getUserMedia + AudioContext and stream chunks
-    // back, which on a multi-monitor setup made companion-manager append
-    // the same audio N times into one buffer. Whisper then transcribed
-    // an interleaved mess. Single overlay only.
-    onStartAudioCapture: () => sendToOneOverlay(AUDIO_IPC.START_CAPTURE),
-    onStopAudioCapture: () => sendToOneOverlay(AUDIO_IPC.STOP_CAPTURE),
-    onPlayAudio: (buf) => sendToOneOverlay('play-audio', buf),
-    onCursorVisibilityChanged: (enabled) => applyOverlayVisibility(enabled),
+    onStartAudioCapture: () => sendToAudio(AUDIO_IPC.START_CAPTURE),
+    onStopAudioCapture: () => sendToAudio(AUDIO_IPC.STOP_CAPTURE),
+    onPlayAudio: (buf) => sendToAudio('play-audio', buf),
     onStreamVisibilityChanged: (v) => applyStreamVisibility(v),
     onCaptureStart: hideChatForCapture,
     onCaptureEnd: showChatAfterCapture,
@@ -307,20 +226,10 @@ app.whenReady().then(() => {
     ]),
   );
 
-  // Create overlay windows for each display. Topology changes diff
-  // against the existing set so plugging in one new monitor doesn't
-  // tear down and rebuild every overlay (each rebuild has to reload
-  // the renderer bundle from scratch).
-  rebuildOverlays();
-  screen.on('display-added', () => syncOverlaysToDisplays());
-  screen.on('display-removed', () => syncOverlaysToDisplays());
-  // Resolution / DPI / arrangement changes (docking a laptop, changing
-  // scaling in Settings) keep the same display ids but move the bounds.
-  // Without this the overlay stayed at the stale rect, so the blue
-  // cursor pointed at the wrong spot or lived off-screen entirely.
-  screen.on('display-metrics-changed', (_e, display, changed) => {
-    if (!changed.some((c) => c === 'bounds' || c === 'scaleFactor' || c === 'workArea')) return;
-    syncOverlayBounds(display);
+  audioWindow = createAudioWindow();
+  audioWindow.webContents.on('render-process-gone', (_e, details) => {
+    console.error('[Flicky] audio window stopped:', details.reason);
+    if (!isAppQuitting) reportError('Sound and microphone stopped working. Restart Flicky.');
   });
 
   // Stream window is created lazily — the default `streamVisibility:'off'`
@@ -481,12 +390,12 @@ app.whenReady().then(() => {
   ipcMain.handle(IPC.VALIDATE_STORED_API_KEY, (_e, name) => validateStoredApiKey(name));
 
   // Setup mic check: capture runs, levels flow to the panel, nothing is
-  // transcribed. The overlay owns the mic; relay its telemetry here.
+  // transcribed. The audio window owns the mic; relay its telemetry here.
   ipcMain.on(IPC.MIC_TEST_START, () => companion.startMicTest());
   ipcMain.on(IPC.MIC_TEST_STOP, () => companion.stopMicTest());
   ipcMain.on(IPC.MIC_LEVEL, (_e, level: number) => sendToPanel(IPC.MIC_LEVEL, level));
   ipcMain.on(IPC.MIC_ERROR, (_e, message: string) => {
-    console.error('[Flicky] mic capture error from overlay:', message);
+    console.error('[Flicky] mic capture error:', message);
     sendToPanel(IPC.MIC_ERROR, message);
     sendToPanel(IPC.AI_ERROR, `microphone unavailable — ${message}`);
   });
@@ -500,7 +409,6 @@ app.whenReady().then(() => {
   ipcMain.on(IPC.SET_VOICE_SPEED, (_e, speed) => companion.setVoiceSpeed(speed));
   ipcMain.on(IPC.SET_VOICE_STABILITY, (_e, stab) => companion.setVoiceStability(stab));
   ipcMain.on(IPC.SET_SPEAK_REPLIES, (_e, enabled) => companion.setSpeakReplies(enabled));
-  ipcMain.on(IPC.TOGGLE_CURSOR, (_e, enabled) => companion.toggleCursor(enabled));
   ipcMain.on(IPC.SET_LAUNCH_AT_LOGIN, (_e, enabled) => companion.setLaunchAtLogin(enabled));
   ipcMain.on(IPC.SET_PUSH_TO_TALK_SHORTCUT, (_e, accel: string) => companion.setPushToTalkShortcut(accel));
   ipcMain.on(IPC.SET_PTT_MODE, (_e, mode) => companion.setPttMode(mode));
@@ -607,42 +515,10 @@ app.whenReady().then(() => {
     return ollamaAPI.createModel(url, modelTag, modelfileJson, bearerToken);
   });
 
-  // Audio capture: relay chunks from overlay renderer to companion
+  // Audio capture: relay chunks from the audio window to companion
   ipcMain.on(AUDIO_IPC.AUDIO_CHUNK, (_e, buffer: Buffer) => {
     companion.handleAudioChunk(buffer);
   });
-
-  // Track cursor position for overlay rendering. Three optimisations vs
-  // the naive 60-fps fanout:
-  //   1. Skip the entire poll when "Show cursor" is off.
-  //   2. 30 fps is plenty — the cursor companion has its own 50 ms CSS
-  //      transition, so doubling the rate just doubled the IPC traffic.
-  //   3. Only send to the overlay whose display the cursor is on. When
-  //      the cursor leaves a display we send one "off" pulse to the old
-  //      overlay so its `isCursorOnThisDisplay` state flips false; we
-  //      stop sending updates to it until the cursor re-enters.
-  let lastCursorTargetWcId: number | null = null;
-  if (!isHyprland) setInterval(() => {
-    if (!companion.getSettings().isClickyCursorEnabled) {
-      // If we previously had a target, tell it to clear so a stale
-      // companion cursor doesn't linger on the last screen.
-      if (lastCursorTargetWcId !== null) {
-        sendToOverlayById(lastCursorTargetWcId, IPC.CURSOR_POSITION, { x: -9999, y: -9999, off: true });
-        lastCursorTargetWcId = null;
-      }
-      return;
-    }
-    const pos = screen.getCursorScreenPoint();
-    const targetWin = findOverlayContainingPoint(pos);
-    const targetId = targetWin?.webContents.id ?? null;
-    if (targetId !== lastCursorTargetWcId && lastCursorTargetWcId !== null) {
-      sendToOverlayById(lastCursorTargetWcId, IPC.CURSOR_POSITION, { x: -9999, y: -9999, off: true });
-    }
-    if (targetWin) {
-      targetWin.webContents.send(IPC.CURSOR_POSITION, pos);
-    }
-    lastCursorTargetWcId = targetId;
-  }, 33);
 
   // Perms poll lifecycle is hoisted to module scope above; togglePanel()
   // wires it to the panel window's show/hide events on first creation.
@@ -653,6 +529,9 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  companion?.cancelTurn();
+  stopFlickyModel();
+  stopDocker();
   // Drain any pending chat-history writes before exit.
   chatHistory.flushSync();
 });
@@ -704,106 +583,20 @@ function togglePanel(): void {
   panelWindow.focus();
 }
 
-function rebuildOverlays(): void {
-  // Destroy existing overlays
-  for (const win of overlayWindows) {
-    if (!win.isDestroyed()) win.destroy();
-  }
-
-  overlayWindows = screen.getAllDisplays().map((display) => createOverlayWindow(display));
-  // Respect the persisted "Show cursor" setting — if the user has it
-  // turned off, the overlays are created but hidden so we can still
-  // route voice-state / element-detected events into their renderers
-  // without a visible window on screen.
-  applyOverlayVisibility(companion.getSettings().isClickyCursorEnabled);
-}
-
-/**
- * Reconcile overlay windows with the current display topology. Only
- * creates overlays for newly-added displays and destroys overlays for
- * displays that are gone — leaves untouched overlays running so we
- * don't reload all renderer bundles on every monitor change.
- */
-function syncOverlaysToDisplays(): void {
-  const currentDisplays = screen.getAllDisplays();
-  const currentIds = new Set(currentDisplays.map((d) => d.id));
-
-  // Drop overlays whose display is gone.
-  const survivors: BrowserWindow[] = [];
-  for (const win of overlayWindows) {
-    const display = overlayDisplayByWebContents.get(win.webContents.id);
-    if (!display || !currentIds.has(display.id) || win.isDestroyed()) {
-      if (!win.isDestroyed()) win.destroy();
-      continue;
-    }
-    survivors.push(win);
-  }
-
-  // Add overlays for newly-attached displays.
-  const survivorDisplayIds = new Set(
-    survivors.map((w) => overlayDisplayByWebContents.get(w.webContents.id)?.id).filter((id): id is number => id !== undefined),
-  );
-  for (const display of currentDisplays) {
-    if (!survivorDisplayIds.has(display.id)) {
-      survivors.push(createOverlayWindow(display));
-    }
-  }
-
-  overlayWindows = survivors;
-  // Respect the persisted "Show cursor" setting — if the user has it
-  // turned off, the overlays are created but hidden so we can still
-  // route voice-state / element-detected events into their renderers
-  // without a visible window on screen.
-  applyOverlayVisibility(companion.getSettings().isClickyCursorEnabled);
-}
-
-/** Move an existing overlay to its display's new bounds after a metrics change. */
-function syncOverlayBounds(display: Electron.Display): void {
-  for (const win of overlayWindows) {
-    if (win.isDestroyed()) continue;
-    const tracked = overlayDisplayByWebContents.get(win.webContents.id);
-    if (!tracked || tracked.id !== display.id) continue;
-    win.setBounds(display.bounds);
-    overlayDisplayByWebContents.set(win.webContents.id, display);
-    win.webContents.send('display-info', {
-      id: display.id,
-      bounds: display.bounds,
-      scaleFactor: display.scaleFactor,
-    });
-  }
-}
-
-function syncHyprlandOverlays(): void {
-  const enabled = companion.getSettings().isClickyCursorEnabled;
-  for (const win of overlayWindows) {
-    if (win.isDestroyed()) continue;
-    const display = overlayDisplayByWebContents.get(win.webContents.id);
-    if (enabled && display && win.webContents.id === currentWalkthroughTargetWcId) {
-      win.showInactive();
-      placeWindow('Flicky Overlay', display.bounds).catch(logHyprlandError);
-    } else {
-      win.hide();
-    }
-  }
+function notifyTextCopied(): void {
+  const keys = process.platform === 'darwin' ? '⌘V' : 'Ctrl+V';
+  const notification = new Notification({
+    title: 'Flicky',
+    body: `Text copied. Press ${keys} to paste it.`,
+  });
+  notification.on('failed', (_e, error) => {
+    console.error('[Flicky] paste notification failed:', error);
+  });
+  notification.show();
 }
 
 function logHyprlandError(err: unknown): void {
   console.error('[Flicky] Hyprland command failed:', err);
-}
-
-function applyOverlayVisibility(enabled: boolean): void {
-  if (isHyprland) {
-    syncHyprlandOverlays();
-    return;
-  }
-  for (const win of overlayWindows) {
-    if (win.isDestroyed()) continue;
-    if (enabled) {
-      win.showInactive();
-    } else {
-      win.hide();
-    }
-  }
 }
 
 /**
@@ -830,6 +623,14 @@ function ensureStreamWindow(): BrowserWindow {
 
 function openChat(): void {
   companion.setStreamVisibility('always');
+  const settings = settingsStore.getAll();
+  if (activeConnection(settings)?.type === 'local') {
+    startDocker().catch((err: Error) => console.error('[Flicky] Docker start failed:', err));
+  }
+  startFlickyModel(settings).catch((err: Error) => {
+    console.error('[Flicky] model start failed:', err);
+    reportError(err.message);
+  });
   const win = ensureStreamWindow();
   win.show();
   win.focus();
@@ -906,8 +707,7 @@ function updateStreamForVoiceState(state: string): void {
   const active =
     state === 'listening' ||
     state === 'processing' ||
-    state === 'responding' ||
-    walkthroughActive;
+    state === 'responding';
   if (active) {
     ensureStreamWindow().showInactive();
   } else if (state === 'idle') {
