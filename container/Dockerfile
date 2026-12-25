@@ -10,5 +10,6 @@ RUN apt-get update \
   && pip install --no-cache-dir trafilatura==2.0.0 \
   && useradd --uid 1000 --no-create-home web \
   && install -d -o web -g web /log
-COPY entrypoint.sh web.py /app/
+COPY entrypoint.sh web.py test_web.py /app/
+RUN cd /app && LOG_FILE=/tmp/test.jsonl python -W ignore -m unittest -q test_web && rm -rf /app/__pycache__ /app/test_web.py /tmp/test.jsonl
 ENTRYPOINT ["/bin/sh", "/app/entrypoint.sh"]

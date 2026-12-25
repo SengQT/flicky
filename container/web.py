@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, wait
 from itertools import chain, zip_longest
+from threading import Lock
 
 import trafilatura
 from lxml import etree
@@ -19,10 +20,12 @@ MAX_PAGES = 5
 MAX_QUERY = 200
 STEM = 5
 TIMEOUT = 6
+FEED_SECONDS = 8
 SEARCH_SECONDS = 12
-READ_SECONDS = 14
+READ_SECONDS = 20
 MAX_LOG_BYTES = 5_000_000
-LOG = "/log/web.jsonl"
+LOG = os.environ.get("LOG_FILE", "/log/web.jsonl")
+LOG_LOCK = Lock()
 HEADERS = {"User-Agent": "flicky-local-assistant/1.0"}
 STUDIES = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 GENERIC = {"news", "latest", "today", "headlines", "world", "recent", "current", "people", "most", "prevalence", "compared", "comparison", "effect", "the", "and", "for", "about"}
@@ -38,11 +41,12 @@ FEEDS = [
 
 
 def log(**entry):
-    if os.path.exists(LOG) and os.path.getsize(LOG) > MAX_LOG_BYTES:
-        os.replace(LOG, f"{LOG}.old")
     entry = {key: value[:500] if isinstance(value, str) else value for key, value in entry.items()}
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}) + "\n")
+    with LOG_LOCK:
+        if os.path.exists(LOG) and os.path.getsize(LOG) > MAX_LOG_BYTES:
+            os.replace(LOG, f"{LOG}.old")
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), **entry}) + "\n")
 
 
 def get(url):
@@ -80,7 +84,7 @@ def studies(query):
     data = api(f"{STUDIES}/search", query=f"{words} AND SRC:MED AND HAS_ABSTRACT:y", format="json", pageSize=2, resultType="core")
     pages = []
     for study in data["resultList"]["result"]:
-        record = f"{STUDIES}/article/MED/{study['id']}?resultType=core&format=json"
+        record = f"{STUDIES}/article/MED/{urllib.parse.quote(str(study['id']), safe='')}?resultType=core&format=json"
         with get(record) as response:
             study = json.loads(response.read(MAX_BYTES))["result"]
         text = plain(study["abstractText"])
@@ -103,8 +107,12 @@ def download_feed(feed):
         return None
 
 
-def headlines(body, about):
-    root = etree.fromstring(body, etree.XMLParser(resolve_entities=False, no_network=True))
+def headlines(url, about, body):
+    try:
+        root = etree.fromstring(body, etree.XMLParser(resolve_entities=False, no_network=True))
+    except etree.XMLSyntaxError as error:
+        log(action="feed", url=url, error=str(error))
+        return None
     items = []
     for item in root.xpath('//*[local-name()="item"]'):
         field = lambda name: item.xpath(f'string(*[local-name()="{name}"])').strip()
@@ -114,9 +122,9 @@ def headlines(body, about):
 
 def news(query):
     wanted = subject(query)
-    with ThreadPoolExecutor(len(FEEDS)) as pool:
-        bodies = list(pool.map(download_feed, FEEDS))
-    feeds = [headlines(body, about) for body, (_, about) in zip(bodies, FEEDS) if body]
+    bodies = finished(ThreadPoolExecutor(len(FEEDS)), [(download_feed, feed) for feed in FEEDS], FEED_SECONDS)
+    feeds = [headlines(*feed, body) for feed, body in zip(FEEDS, bodies) if body]
+    feeds = [items for items in feeds if items is not None]
     if not feeds:
         raise ValueError("no news feed answered")
     best = []
@@ -170,11 +178,14 @@ def download(url):
 
 
 def readable(url, source, seconds, wanted):
-    text = trafilatura.extract(source, include_comments=False) or ""
-    if len(text) < 200:
-        log(action="open", url=url, error="no readable text")
+    try:
+        text = trafilatura.extract(source, include_comments=False) or ""
+        if len(text) < 200:
+            raise ValueError("no readable text")
+        meta = trafilatura.extract_metadata(source)
+    except Exception as error:
+        log(action="open", url=url, error=str(error))
         return None
-    meta = trafilatura.extract_metadata(source)
     log(action="open", url=url, characters=len(text), seconds=seconds)
     return {
         "url": url,
@@ -187,7 +198,13 @@ def readable(url, source, seconds, wanted):
 def finished(pool, jobs, seconds):
     futures = [pool.submit(*job) for job in jobs]
     wait(futures, timeout=seconds)
-    return [f.result() if f.done() and not f.exception() else None for f in futures]
+    results = []
+    for (action, target, *_), future in zip(jobs, futures):
+        error = future.exception() if future.done() else "took too long"
+        if error:
+            log(action=action.__name__, target=str(target), error=str(error))
+        results.append(None if error else future.result())
+    return results
 
 
 def main():
@@ -205,9 +222,11 @@ def main():
     picked = picked[:MAX_PAGES]
     opened = finished(pool, [(download, url) for url in picked if isinstance(url, str)], READ_SECONDS)
     pages = [r for r in picked if isinstance(r, dict)] + [readable(*page, wanted) for page in opened if page]
-    json.dump({"pages": [p for p in pages if p], "failed": failed}, sys.stdout)
+    pages = [p for p in pages if p]
+    json.dump({"pages": pages, "failed": failed, "unopened": len(picked) - len(pages)}, sys.stdout)
     sys.stdout.flush()
     os._exit(0)
 
 
-main()
+if __name__ == "__main__":
+    main()

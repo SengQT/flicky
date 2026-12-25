@@ -626,7 +626,7 @@ export class CompanionManager {
         // the native typer; otherwise we fall back to clipboard handoff.
         // typeText() returns false on any failure so the user is never
         // left with no way to act on the request.
-        const typeTexts = isGuide || settings.mindProvider === 'ollama' ? [] : parseTypeTags(fullText);
+        const typeTexts = isGuide || activeConnection(settings)?.type === 'local' ? [] : parseTypeTags(fullText);
         for (const text of typeTexts) {
           if (!text) continue;
           let autoTyped = false;

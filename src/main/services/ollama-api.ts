@@ -56,7 +56,7 @@ export interface OllamaTestResult {
   error?: string;
 }
 
-function authHeaders(bearerToken?: string): Record<string, string> {
+export function authHeaders(bearerToken?: string): Record<string, string> {
   if (bearerToken) return { Authorization: `Bearer ${bearerToken}` };
   return {};
 }

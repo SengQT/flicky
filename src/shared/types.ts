@@ -28,9 +28,9 @@ export type ClaudeModel = 'claude-sonnet-4-6' | 'claude-opus-4-6';
 
 export type OpenAIModel = 'gpt-5' | 'gpt-5-mini' | 'gpt-4o';
 
-/** Which service backs the Mind (reasoning) capability. */
 export const NEXT_MESSAGE = 'Done. What is the next step?';
 
+/** Which service backs the Mind (reasoning) capability. */
 export type MindProvider = 'claude-code' | 'anthropic' | 'openai' | 'ollama';
 
 /** Extended-thinking budget mapping. */
