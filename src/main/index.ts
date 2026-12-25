@@ -15,6 +15,7 @@ import { validateApiKey, validateStoredApiKey } from './services/key-validation'
 import { OllamaAPI } from './services/ollama-api';
 import { initGpuGuard, confirmGpuHealthy } from './services/gpu-guard';
 import { bottomRightCorner, isHyprland, placeWindow } from './services/hyprland';
+import { startFlickyModel, stopFlickyModel } from './services/local-model';
 import { randomUUID } from 'crypto';
 
 const CHAT_FLAG = '--chat';
@@ -527,6 +528,8 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  companion?.cancelTurn();
+  stopFlickyModel();
   // Drain any pending chat-history writes before exit.
   chatHistory.flushSync();
 });
@@ -618,6 +621,10 @@ function ensureStreamWindow(): BrowserWindow {
 
 function openChat(): void {
   companion.setStreamVisibility('always');
+  startFlickyModel(settingsStore.getAll()).catch((err: Error) => {
+    console.error('[Flicky] model start failed:', err);
+    reportError(err.message);
+  });
   const win = ensureStreamWindow();
   win.show();
   win.focus();

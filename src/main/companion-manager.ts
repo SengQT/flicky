@@ -3,9 +3,12 @@ import { ClaudeAPI } from './services/claude-api';
 import { ClaudeCode } from './services/claude-code';
 import { OpenAIAPI } from './services/openai-api';
 import { OllamaAPI } from './services/ollama-api';
+import { activeConnection, startFlickyModel } from './services/local-model';
+import { guardAnswer, linksIn, newBait, planSearch, searchWeb, sourceNotes, withPages, type WebResult } from './services/web-search';
 import { ElevenLabsTTS } from './services/elevenlabs-tts';
 import { createTranscriptionProvider, type TranscriptionProvider } from './services/transcription';
 import { captureAllDisplays } from './services/screen-capture';
+import { NEXT_MESSAGE } from '../shared/types';
 import { parseTypeTags, stripTypeTags } from '../shared/type-tags';
 import { typeText, isAccessibilityGranted, promptAccessibility } from './services/auto-typer';
 import { ContextManager } from './services/context-manager';
@@ -599,10 +602,11 @@ export class CompanionManager {
       onComplete: async (
         fullText: string,
         usage?: { inputTokens: number; outputTokens: number },
+        notes = '',
       ) => {
         if (!isCurrent()) return;
         const cleanText = stripTypeTags(fullText);
-        this.callbacks.onAiResponseComplete(cleanText);
+        this.callbacks.onAiResponseComplete(cleanText + notes);
 
         await this.context.recordExchange(text, cleanText, {
           inputTokens: usage?.inputTokens,
@@ -613,7 +617,7 @@ export class CompanionManager {
 
         const entry = chatHistory.append({
           userText: text,
-          assistantText: cleanText,
+          assistantText: cleanText + notes,
         });
         this.callbacks.onChatEntryAdded(entry);
 
@@ -622,7 +626,7 @@ export class CompanionManager {
         // the native typer; otherwise we fall back to clipboard handoff.
         // typeText() returns false on any failure so the user is never
         // left with no way to act on the request.
-        const typeTexts = isGuide ? [] : parseTypeTags(fullText);
+        const typeTexts = isGuide || settings.mindProvider === 'ollama' ? [] : parseTypeTags(fullText);
         for (const text of typeTexts) {
           if (!text) continue;
           let autoTyped = false;
@@ -688,12 +692,18 @@ export class CompanionManager {
         mindCallbacks,
       );
     } else if (settings.mindProvider === 'ollama') {
-      const connections = (settings.localConnections ?? []).filter((c) => c.enabled);
-      const conn = connections[0];
+      const conn = activeConnection(settings);
       if (!conn) {
         mindCallbacks.onError(new Error('No enabled local connection. Add one in Mind → Local.'));
         return;
       }
+      try {
+        await startFlickyModel(settings);
+      } catch (err) {
+        mindCallbacks.onError(err instanceof Error ? err : new Error(String(err)));
+        return;
+      }
+      if (!isCurrent()) return;
       const bearerToken = keyStore.getApiKey(`local_${conn.id}`) ?? undefined;
       let model: string;
       if (conn.activeModelId) {
@@ -705,13 +715,36 @@ export class CompanionManager {
         model = discovered[0] ?? 'llama3';
       }
       const fullModelId = conn.prefixId ? `${conn.prefixId}${model}` : model;
+      const history = this.context.getMessagesForSend();
+      const isLocal = conn.type === 'local';
+      let web: WebResult | null = null;
+      let planFailed = false;
+      if (isLocal && text !== NEXT_MESSAGE) {
+        const local = { baseUrl: conn.url, name: fullModelId, bearerToken };
+        try {
+          const plan = await planSearch(local, text, history, abort.signal);
+          if (plan) web = await searchWeb(local, text, plan, abort.signal);
+        } catch (err) {
+          console.error('[Flicky] search planning failed:', err);
+          planFailed = true;
+        }
+        if (!isCurrent()) return;
+      }
+      const pages = web?.pages ?? [];
+      const notes = web
+        ? sourceNotes(web)
+        : planFailed ? '\n\nNot checked. Flicky could not decide if this needs a web search.' : '';
+      const bait = newBait();
+      const allowedLinks = [...pages.map((p) => p.url), ...linksIn(text)];
       await this.ollama.streamChat(
-        text,
-        screenshots,
-        this.context.getMessagesForSend(),
+        web ? withPages(text, web, bait) : text,
+        pages.length > 0 ? [] : screenshots,
+        history,
         fullModelId,
         { replyTone: mindOptions.replyTone, signal: mindOptions.signal, connectionType: conn.type },
-        mindCallbacks,
+        isLocal
+          ? { ...mindCallbacks, onComplete: (answer, usage) => mindCallbacks.onComplete(guardAnswer(answer, allowedLinks, bait), usage, notes) }
+          : mindCallbacks,
         conn.url,
         bearerToken,
       );

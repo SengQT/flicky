@@ -66,7 +66,7 @@ export function OllamaSection({ ollamaEnabled, onToggleOllama }: OllamaSectionPr
     <>
       <div className="section">
         <div className="section-row">
-          <div className="section-title">Ollama API</div>
+          <div className="section-title">Local model</div>
           <button
             className={`toggle-pill ${ollamaEnabled ? 'on' : ''}`}
             onClick={() => onToggleOllama(!ollamaEnabled)}
@@ -74,7 +74,7 @@ export function OllamaSection({ ollamaEnabled, onToggleOllama }: OllamaSectionPr
         </div>
 
         <div className="section-row" style={{ marginTop: 10 }}>
-          <div className="section-sub">Manage Ollama API Connections</div>
+          <div className="section-sub">Manage model connections</div>
           <button
             className="btn xs add"
             onClick={() => { setEditing(undefined); setShowModal(true); }}

@@ -1,5 +1,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { OllamaAPI, recentHistory } from '../src/main/services/ollama-api';
+import { usesFlickyModel } from '../src/main/services/local-model';
+import type { LocalConnection } from '../src/shared/types';
 
 let server: ReturnType<typeof Bun.serve> | undefined;
 afterEach(() => server?.stop(true));
@@ -51,4 +53,33 @@ test('keeps the newest whole exchanges that fit a small model', () => {
   expect(recentHistory(history, 45).map((t) => t.content[0]).join('')).toBe('bbcc');
   expect(recentHistory(history, 35).map((t) => t.content[0]).join('')).toBe('cc');
   expect(recentHistory(history, 5)).toEqual([]);
+});
+
+test('names the address when nothing is listening', async () => {
+  const closed = Bun.serve({ port: 0, fetch: () => new Response() });
+  const url = `http://localhost:${closed.port}`;
+  await closed.stop(true);
+  let error = '';
+  await new OllamaAPI().streamChat(
+    'hi', [], [], 'qwen3.5-4b', { replyTone: 'friendly', connectionType: 'local' },
+    { onChunk: () => {}, onComplete: () => {}, onError: (err) => { error = err.message; } },
+    url,
+  );
+  expect(error).toContain(url);
+  expect(error).toContain('Check that it is running');
+});
+
+test('starts the model only when the chat will use it', () => {
+  const conn = (url: string, enabled = true): LocalConnection => ({
+    id: url, type: 'local', label: '', url, enabled, bearerEnabled: false, modelIds: [], tags: [],
+  });
+  const own = conn('http://127.0.0.1:18080');
+  const other = conn('http://127.0.0.1:11434');
+  const uses = (mindProvider: 'ollama' | 'claude-code', ...localConnections: LocalConnection[]) =>
+    usesFlickyModel({ mindProvider, localConnections });
+  expect(uses('ollama', own)).toBe(true);
+  expect(uses('ollama', { ...own, enabled: false }, other)).toBe(false);
+  expect(uses('ollama', other, own)).toBe(false);
+  expect(uses('claude-code', own)).toBe(false);
+  expect(uses('ollama')).toBe(false);
 });

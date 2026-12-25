@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import type {
-  ChatEntry,
-  TranscriptionResult,
-  VoiceState,
+import {
+  NEXT_MESSAGE,
+  type ChatEntry,
+  type TranscriptionResult,
+  type VoiceState,
 } from '../../shared/types';
 import { stripTypeTags } from '../../shared/type-tags';
 
@@ -15,7 +16,6 @@ interface Turn {
   failed?: boolean;
 }
 
-const NEXT_MESSAGE = 'Done. What is the next step?';
 const DRAFT_KEY = 'flicky-draft';
 const PIN_THRESHOLD_PX = 24;
 

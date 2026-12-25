@@ -64,7 +64,7 @@ function authHeaders(bearerToken?: string): Record<string, string> {
 // Strip trailing /v1 so callers can safely append /v1/... without doubling.
 // e.g. https://api.x.ai/v1 → https://api.x.ai
 //      http://localhost:11434 → http://localhost:11434
-function normalizeBase(url: string): string {
+export function normalizeBase(url: string): string {
   return url.replace(/\/v1\/?$/, '').replace(/\/$/, '');
 }
 
@@ -331,6 +331,11 @@ export class OllamaAPI {
         headers: { 'Content-Type': 'application/json', ...authHeaders(bearerToken) },
         body: buildBody(withImages),
         signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
+      }).catch((cause: unknown) => {
+        throw new Error(
+          `Could not reach the model at ${normalizeBase(baseUrl)}. Check that it is running and that the address in Mind settings is right.`,
+          { cause },
+        );
       });
 
     // Local Ollama: trust the name list. External: always try images.
@@ -349,7 +354,7 @@ export class OllamaAPI {
 
       if (!response.ok) {
         const errText = await response.text();
-        throw new Error(`Ollama error ${response.status}: ${errText}`);
+        throw new Error(`Model error ${response.status}: ${errText}`);
       }
 
       const reader = response.body?.getReader();
