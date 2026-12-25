@@ -93,7 +93,7 @@ export const VISION_MODEL_CATALOG: VisionModelEntry[] = [
 export const VISION_FAMILIES = [
   'llava', 'bakllava', 'moondream', 'cogvlm', 'minicpm-v',
   'llava-llama3', 'llava-phi3', 'granite3.2-vision',
-  'qwen2-vl', 'qwen2.5-vl', 'qwen3-vl',
+  'qwen2-vl', 'qwen2.5-vl', 'qwen3-vl', 'qwen3.5',
   'llava-v1.6', 'llava-v1.5',
   'gemma3', 'gemma4', 'mistral-small3.1', 'devstral',
   'llama3.2-vision', 'llama-4', 'llama4', 'pixtral',

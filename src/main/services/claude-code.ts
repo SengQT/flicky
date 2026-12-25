@@ -2,7 +2,7 @@ import { spawn } from 'child_process';
 import { tmpdir } from 'os';
 import type { ClaudeModel, ConversationTurn, ScreenCapture } from '../../shared/types';
 import type { ClaudeStreamCallbacks } from './claude-api';
-import { GUIDE_PROMPT } from './prompts';
+import { GUIDE_PROMPT, screenLabel } from './prompts';
 
 const TIMEOUT_MS = 90_000;
 
@@ -22,7 +22,7 @@ export function buildUserMessage(
   const images = screenshots.flatMap((sc, i) => [
     {
       type: 'text',
-      text: `[screen${i}] image is ${sc.imageWidth}x${sc.imageHeight} pixels. top-left is (0,0).`,
+      text: screenLabel(i, sc),
     },
     {
       type: 'image',

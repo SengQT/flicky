@@ -21,7 +21,7 @@ const ROWS: Row[] = [
   {
     kind: 'screen',
     label: 'Screen Recording',
-    reason: 'so Flicky can see your screen and point at things',
+    reason: 'so Flicky can see your screen',
     platforms: ['darwin'],
   },
   {

@@ -5,18 +5,31 @@ import type {
   OllamaModelInfo,
   OllamaPullProgress,
 } from '../../shared/types';
-import { buildSystemPrompt } from './prompts';
+import { buildSystemPrompt, LOCAL_PROMPT, screenLabel } from './prompts';
 import { isVisionModel } from '../../shared/vision-models';
 
 const CONNECTION_TIMEOUT_MS = 3_000;
+const REPLY_TIMEOUT_MS = 180_000;
+const LOCAL_HISTORY_CHARS = 60_000;
 
 // Appended to the prompt when screenshots exist but aren't sent. The system
 // prompt always describes screen0 etc., so without this the model invents
 // a screen ("it looks dark", made-up buttons) instead of saying it can't see.
 const NO_IMAGE_NOTE =
   '\n\n(Note: no screenshot is attached because the current model does not accept images. ' +
-  "Do not describe or guess at the user's screen and do not emit POINT tags. " +
+  "Do not describe or guess at the user's screen. " +
   'If the question needs the screen, tell the user to pick a vision-capable model in Mind settings.)';
+
+export function recentHistory(history: ConversationTurn[], maxChars: number): ConversationTurn[] {
+  let used = 0;
+  let start = history.length;
+  while (start > 0 && used + history[start - 1].content.length <= maxChars) {
+    start -= 1;
+    used += history[start].content.length;
+  }
+  while (start < history.length && history[start].role !== 'user') start += 1;
+  return history.slice(start);
+}
 
 export interface OllamaStreamCallbacks {
   onChunk: (text: string) => void;
@@ -264,17 +277,23 @@ export class OllamaAPI {
     baseUrl: string,
     bearerToken?: string,
   ): Promise<void> {
-    const systemPrompt = buildSystemPrompt(options.replyTone, { hasWebSearch: false });
+    const isLocal = options.connectionType === 'local';
+    const systemPrompt = isLocal
+      ? LOCAL_PROMPT
+      : buildSystemPrompt(options.replyTone, { hasWebSearch: false });
+    const sentHistory = isLocal ? recentHistory(history, LOCAL_HISTORY_CHARS) : history;
     const knownVision = isVisionModel(model);
     const hasScreens = screenshots.length > 0;
     const url = `${normalizeBase(baseUrl)}/v1/chat/completions`;
+
+    const deadline = AbortSignal.timeout(REPLY_TIMEOUT_MS);
 
     const buildBody = (withImages: boolean) => {
       const messages: Array<{ role: string; content: unknown }> = [
         { role: 'system', content: systemPrompt },
       ];
 
-      for (const turn of history) {
+      for (const turn of sentHistory) {
         messages.push({ role: turn.role, content: turn.content });
       }
 
@@ -284,7 +303,7 @@ export class OllamaAPI {
           const sc = screenshots[i];
           userContent.push({
             type: 'text',
-            text: `[screen${i}] ${sc.imageWidth}x${sc.imageHeight}px.${sc.isCursorScreen ? ' (active screen)' : ''}`,
+            text: screenLabel(i, sc),
           });
           userContent.push({
             type: 'image_url',
@@ -302,6 +321,7 @@ export class OllamaAPI {
         messages,
         stream: true,
         stream_options: { include_usage: true },
+        ...(isLocal && { reasoning_effort: 'none' }),
       });
     };
 
@@ -310,7 +330,7 @@ export class OllamaAPI {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders(bearerToken) },
         body: buildBody(withImages),
-        signal: options.signal,
+        signal: options.signal ? AbortSignal.any([options.signal, deadline]) : deadline,
       });
 
     // Local Ollama: trust the name list. External: always try images.
@@ -366,9 +386,14 @@ export class OllamaAPI {
         }
       }
 
+      if (!fullText.trim()) throw new Error('The local model stopped without answering. Try again.');
       callbacks.onComplete(fullText, { inputTokens, outputTokens });
     } catch (err) {
-      if (err instanceof Error && (err.name === 'AbortError' || options.signal?.aborted)) return;
+      if (options.signal?.aborted) return;
+      if (deadline.aborted) {
+        callbacks.onError(new Error('The local model took too long to answer. Try again.'));
+        return;
+      }
       callbacks.onError(err instanceof Error ? err : new Error(String(err)));
     }
   }

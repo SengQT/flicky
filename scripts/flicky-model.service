@@ -1,0 +1,10 @@
+[Unit]
+Description=Local model for Flicky
+
+[Service]
+ExecStart=%h/llama.cpp/build/bin/llama-server --model %h/models/Qwen3.5-4B-Q4_K_M.gguf --mmproj %h/models/Qwen3.5-4B-mmproj-F16.gguf --alias qwen3.5-4b --spec-type draft-mtp --reasoning off --ctx-size 32768 --cache-type-k q8_0 --cache-type-v q8_0 --parallel 1 --threads 2 --poll 0 --host 127.0.0.1 --port 18080 --no-ui --no-slots --sleep-idle-seconds 60
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

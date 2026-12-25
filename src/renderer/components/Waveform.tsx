@@ -9,11 +9,6 @@ interface WaveformProps {
   className?: string;
 }
 
-/**
- * Hero-style animated waveform used both in the panel hero and in the
- * overlay while Flicky is listening. Pure CSS animation keyed off
- * --wf-state on the root so appearance follows voice state.
- */
 export function Waveform({ state, bars = 19, height = 42, className }: WaveformProps) {
   const active = state === 'listening' || state === 'responding';
   const items = Array.from({ length: bars });

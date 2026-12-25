@@ -146,6 +146,9 @@ export class ContextManager {
     if (mindProvider === 'claude-code') {
       throw new Error('Compacting is not available with Claude Code. Start a new chat instead.');
     }
+    if (mindProvider === 'ollama') {
+      throw new Error('Compacting is not available with a local model. Start a new chat instead.');
+    }
     const anthropicKey = getApiKey('anthropic');
     const openaiKey = getApiKey('openai');
 

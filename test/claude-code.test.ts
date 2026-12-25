@@ -3,10 +3,6 @@ import { buildUserMessage, parseEvent, textDelta } from '../src/main/services/cl
 
 const shot = {
   dataBase64: 'abc',
-  displayId: 1,
-  imageWidth: 1600,
-  imageHeight: 900,
-  displayBounds: { x: 0, y: 0, width: 1920, height: 1080 },
   isCursorScreen: true,
 };
 
@@ -18,7 +14,7 @@ test('sends the screenshot, full history and question as one line', () => {
   const line = buildUserMessage('what now?', [shot], history);
   expect(line.trimEnd().includes('\n')).toBe(false);
   const [label, image, question] = JSON.parse(line).message.content;
-  expect(label.text).toContain('1600x900');
+  expect(label.text).toBe('[screen0] (the screen in use)');
   expect(image.source.data).toBe('abc');
   expect(question.text).toContain('turn-19.');
   expect(question.text).toContain('turn-0.');

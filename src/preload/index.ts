@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, DISPLAY_INFO_ARG_PREFIX } from '../shared/types';
+import { IPC } from '../shared/types';
 import type {
   ApiKeyName,
   ClaudeModel,
@@ -9,8 +9,6 @@ import type {
   FlickySettings,
   VoiceState,
   TranscriptionResult,
-  Walkthrough,
-  TypeRequest,
   ReasoningDepth,
   ReplyTone,
   PttMode,
@@ -23,27 +21,8 @@ import type {
   OllamaPullProgress,
   ApiKeyValidation,
   PermissionStatus,
-  DisplayInfo,
 } from '../shared/types';
 import type { OllamaTestResult } from '../main/services/ollama-api';
-
-/**
- * Display info handed to overlay windows via `additionalArguments`.
- * Read once at preload time so the renderer never has to wait for IPC
- * to learn its coordinate space.
- */
-const initialDisplayInfo: DisplayInfo | null = (() => {
-  const arg = process.argv.find((a) => a.startsWith(DISPLAY_INFO_ARG_PREFIX));
-  if (!arg) return null;
-  try {
-    return JSON.parse(arg.slice(DISPLAY_INFO_ARG_PREFIX.length)) as DisplayInfo;
-  } catch (err) {
-    // Falling back to null silently would reproduce the exact bug this
-    // argument exists to fix, so make the failure visible.
-    console.warn('[Flicky] Could not parse display info from launch args:', err);
-    return null;
-  }
-})();
 
 const api = {
   // The host platform, resolved at runtime in the main process so it's
@@ -68,7 +47,6 @@ const api = {
 
   setGroqModel: (model: GroqTranscriptionModel): void => ipcRenderer.send(IPC.SET_GROQ_MODEL, model),
 
-  toggleCursor: (enabled: boolean): void => ipcRenderer.send(IPC.TOGGLE_CURSOR, enabled),
   setLaunchAtLogin: (enabled: boolean): void => ipcRenderer.send(IPC.SET_LAUNCH_AT_LOGIN, enabled),
   setStreamVisibility: (v: StreamVisibility): void =>
     ipcRenderer.send(IPC.SET_STREAM_VISIBILITY, v),
@@ -105,9 +83,9 @@ const api = {
   stopPttTest: (): void => ipcRenderer.send(IPC.PTT_TEST_STOP),
   startMicTest: (): void => ipcRenderer.send(IPC.MIC_TEST_START),
   stopMicTest: (): void => ipcRenderer.send(IPC.MIC_TEST_STOP),
-  /** Overlay → main: current input level (0..1). */
+  /** Audio window → main: current input level (0..1). */
   reportMicLevel: (level: number): void => ipcRenderer.send(IPC.MIC_LEVEL, level),
-  /** Overlay → main: getUserMedia / AudioContext failure. */
+  /** Audio window → main: getUserMedia / AudioContext failure. */
   reportMicError: (message: string): void => ipcRenderer.send(IPC.MIC_ERROR, message),
   onPttShortcutFired: (cb: () => void) => {
     const handler = () => cb();
@@ -212,30 +190,6 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.AI_RESPONSE_COMPLETE, handler);
   },
 
-  onWalkthrough: (cb: (walkthrough: Walkthrough | null) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, w: Walkthrough | null) => cb(w);
-    ipcRenderer.on(IPC.WALKTHROUGH, handler);
-    return () => ipcRenderer.removeListener(IPC.WALKTHROUGH, handler);
-  },
-
-  onWalkthroughStep: (cb: (index: number | null) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, i: number | null) => cb(i);
-    ipcRenderer.on(IPC.WALKTHROUGH_STEP, handler);
-    return () => ipcRenderer.removeListener(IPC.WALKTHROUGH_STEP, handler);
-  },
-
-  onTypeFulfilled: (cb: (req: TypeRequest) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, req: TypeRequest) => cb(req);
-    ipcRenderer.on(IPC.TYPE_FULFILLED, handler);
-    return () => ipcRenderer.removeListener(IPC.TYPE_FULFILLED, handler);
-  },
-
-  onCursorPosition: (cb: (pos: { x: number; y: number }) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, pos: { x: number; y: number }) => cb(pos);
-    ipcRenderer.on(IPC.CURSOR_POSITION, handler);
-    return () => ipcRenderer.removeListener(IPC.CURSOR_POSITION, handler);
-  },
-
   onSettingsChanged: (cb: (settings: FlickySettings) => void) => {
     const handler = (_e: Electron.IpcRendererEvent, settings: FlickySettings) => cb(settings);
     ipcRenderer.on(IPC.SETTINGS_CHANGED, handler);
@@ -260,20 +214,7 @@ const api = {
     return () => ipcRenderer.removeListener(IPC.CHAT_ENTRY_ADDED, handler);
   },
 
-  // ── Audio Capture (overlay ↔ main) ──────────────────────────────────
-  // ── Overlay / display info ────────────────────────────────────────
-  /**
-   * The overlay's display, available synchronously on first paint.
-   * Null in windows that aren't overlays.
-   */
-  getDisplayInfo: (): DisplayInfo | null => initialDisplayInfo,
-
-  onDisplayInfo: (cb: (info: DisplayInfo) => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, info: DisplayInfo) => cb(info);
-    ipcRenderer.on('display-info', handler);
-    return () => ipcRenderer.removeListener('display-info', handler);
-  },
-
+  // ── Audio Capture (audio window ↔ main) ─────────────────────────────
   onStartCapture: (cb: () => void) => {
     const handler = () => cb();
     ipcRenderer.on('start-audio-capture', handler);

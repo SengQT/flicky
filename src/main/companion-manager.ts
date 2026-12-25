@@ -6,13 +6,12 @@ import { OllamaAPI } from './services/ollama-api';
 import { ElevenLabsTTS } from './services/elevenlabs-tts';
 import { createTranscriptionProvider, type TranscriptionProvider } from './services/transcription';
 import { captureAllDisplays } from './services/screen-capture';
-import { parseAllPointTags, parseTypeTags, TAG_STRIP_REGEX } from './services/element-detector';
+import { parseTypeTags, stripTypeTags } from '../shared/type-tags';
 import { typeText, isAccessibilityGranted, promptAccessibility } from './services/auto-typer';
 import { ContextManager } from './services/context-manager';
 import * as settingsStore from './services/settings-store';
 import * as keyStore from './services/key-store';
 import * as chatHistory from './services/chat-history-store';
-import * as analytics from './services/analytics';
 import type {
   VoiceState,
   FlickySettings,
@@ -21,9 +20,7 @@ import type {
   MindProvider,
   GroqTranscriptionModel,
   TranscriptionResult,
-  Walkthrough,
   PttMode,
-  TypeRequest,
   ScreenCapture,
   ApiKeyName,
   ReasoningDepth,
@@ -47,17 +44,13 @@ export interface CompanionCallbacks {
    * quiet. Surfaced to the panel / stream so the user learns *why*.
    */
   onError: (message: string) => void;
-  onWalkthrough: (walkthrough: Walkthrough | null) => void;
-  /** Active step index (0-based) inside the current walkthrough, or null when idle. */
-  onWalkthroughStep: (index: number | null) => void;
-  onTypeFulfilled: (request: TypeRequest) => void;
+  onTextCopied: () => void;
   onSettingsChanged: (settings: FlickySettings) => void;
   onMemoryStatsChanged: (stats: MemoryStats) => void;
   onChatEntryAdded: (entry: ChatEntry) => void;
   onStartAudioCapture: () => void;
   onStopAudioCapture: () => void;
   onPlayAudio: (audioBuffer: Buffer) => void;
-  onCursorVisibilityChanged: (enabled: boolean) => void;
   onStreamVisibilityChanged: (v: StreamVisibility) => void;
   onCaptureStart: () => Promise<void>;
   onCaptureEnd: () => void;
@@ -75,7 +68,6 @@ export class CompanionManager {
   private transcriptionProvider: TranscriptionProvider | null = null;
 
   private voiceState: VoiceState = 'idle';
-  private lastScreenshots: ScreenCapture[] = [];
   private isRecording = false;
 
   /** Public read-only view used by main's PTT handler to keep its
@@ -91,8 +83,6 @@ export class CompanionManager {
    */
   private turnId = 0;
   private currentAbort: AbortController | null = null;
-  /** Pending walkthrough step timers, cleared on new turn or end-of-walkthrough. */
-  private walkthroughTimers: ReturnType<typeof setTimeout>[] = [];
   /**
    * If startRecording is in flight, other callers (typically a quick-release
    * stopPushToTalk) await this before deciding whether to stop. Without it,
@@ -102,7 +92,7 @@ export class CompanionManager {
   private pendingStart: Promise<void> | null = null;
   /**
    * Setup's mic check runs capture without a transcription provider.
-   * While true, audio chunks are dropped here; the overlay still emits
+   * While true, audio chunks are dropped here; the audio window still emits
    * level events that the panel visualises.
    */
   private micTestActive = false;
@@ -114,9 +104,6 @@ export class CompanionManager {
     this.ollama = new OllamaAPI();
     this.tts = new ElevenLabsTTS();
     this.context = new ContextManager();
-
-    analytics.initAnalytics('', 'https://us.i.posthog.com');
-    analytics.trackAppOpened();
   }
 
   // ── Settings ─────────────────────────────────────────────────────────
@@ -177,12 +164,6 @@ export class CompanionManager {
 
   setGroqModel(model: GroqTranscriptionModel): void {
     settingsStore.set('groqTranscriptionModel', model);
-    this.emitSettings();
-  }
-
-  toggleCursor(enabled: boolean): void {
-    settingsStore.set('isClickyCursorEnabled', enabled);
-    this.callbacks.onCursorVisibilityChanged(enabled);
     this.emitSettings();
   }
 
@@ -251,7 +232,6 @@ export class CompanionManager {
 
   replayOnboarding(): void {
     settingsStore.set('onboardingComplete', false);
-    analytics.trackOnboardingReplayed();
     this.emitSettings();
   }
 
@@ -345,7 +325,7 @@ export class CompanionManager {
     } else if (process.platform === 'win32') {
       // Windows 10/11 gate desktop-app microphone access under
       // Settings → Privacy → Microphone. When it's off, getUserMedia in
-      // the overlay fails and Flicky silently hears nothing — the #1
+      // the audio window fails and Flicky silently hears nothing — the #1
       // "it doesn't work" report. Electron exposes the same status
       // query on Windows, so surface it.
       try {
@@ -462,52 +442,6 @@ export class CompanionManager {
     if (!this.isRecording) this.callbacks.onStopAudioCapture();
   }
 
-  private clearWalkthroughTimers(): void {
-    for (const t of this.walkthroughTimers) clearTimeout(t);
-    this.walkthroughTimers = [];
-  }
-
-  /**
-   * Schedule a walkthrough so overlay + stream + any other surface stay
-   * in lockstep. Emits the full step list once, then a step index per
-   * step at computed times, then clears with `null` after the last step.
-   *
-   * Per-step dwell scales with caption length so longer instructions
-   * stay on screen long enough to read; floor of 2.6s, ceiling of 5.5s.
-   */
-  private startWalkthrough(
-    walkthrough: Walkthrough,
-    isCurrent: () => boolean,
-    opts: { keepLastStep: boolean },
-  ): void {
-    this.clearWalkthroughTimers();
-    this.callbacks.onWalkthrough(walkthrough);
-
-    const dwellFor = (label: string): number =>
-      Math.max(2600, Math.min(5500, 1800 + label.length * 80));
-
-    let cursor = 0;
-    walkthrough.steps.forEach((step, i) => {
-      const start = cursor;
-      const t = setTimeout(() => {
-        if (!isCurrent()) return;
-        this.callbacks.onWalkthroughStep(i);
-      }, start);
-      this.walkthroughTimers.push(t);
-      cursor += dwellFor(step.label);
-    });
-
-    if (opts.keepLastStep) return;
-
-    // After the last step has had its dwell, clear the walkthrough.
-    const endTimer = setTimeout(() => {
-      if (!isCurrent()) return;
-      this.callbacks.onWalkthroughStep(null);
-      this.callbacks.onWalkthrough(null);
-    }, cursor);
-    this.walkthroughTimers.push(endTimer);
-  }
-
   async ask(text: string): Promise<void> {
     if (this.isRecording) return;
     this.supersedeTurn();
@@ -529,9 +463,6 @@ export class CompanionManager {
       this.currentAbort.abort();
       this.currentAbort = null;
     }
-    this.clearWalkthroughTimers();
-    this.callbacks.onWalkthrough(null);
-    this.callbacks.onWalkthroughStep(null);
   }
 
   private async startRecording(): Promise<void> {
@@ -539,7 +470,6 @@ export class CompanionManager {
 
     this.isRecording = true;
     this.setVoiceState('listening');
-    analytics.trackPushToTalkStarted();
 
     const provider = settingsStore.get('transcriptionProvider');
     this.transcriptionProvider = createTranscriptionProvider(provider);
@@ -551,7 +481,7 @@ export class CompanionManager {
     try {
       await this.transcriptionProvider.start();
       // A setup mic check may already hold the capture open; starting
-      // again is harmless (the overlay just re-opens the gate).
+      // again is harmless (the audio window just re-opens the gate).
       this.micTestActive = false;
       this.callbacks.onStartAudioCapture();
     } catch (err) {
@@ -567,7 +497,6 @@ export class CompanionManager {
     const myTurnId = this.turnId;
     this.isRecording = false;
     this.callbacks.onStopAudioCapture();
-    analytics.trackPushToTalkReleased();
 
     if (!this.transcriptionProvider) {
       this.setVoiceState('idle');
@@ -603,7 +532,6 @@ export class CompanionManager {
   }
 
   private async answer(text: string): Promise<void> {
-    analytics.trackUserMessageSent(text);
     const myTurnId = this.turnId;
 
     this.setVoiceState('processing');
@@ -617,8 +545,7 @@ export class CompanionManager {
       this.callbacks.onCaptureEnd();
     }
     if (this.turnId !== myTurnId) return;
-    this.lastScreenshots = screenshots;
-    if (this.lastScreenshots.length === 0) {
+    if (screenshots.length === 0) {
       // Almost always means Screen Recording permission is missing on
       // macOS — desktopCapturer returns empty thumbnails in that case.
       // Surface a friendly response instead of letting an empty image
@@ -674,9 +601,7 @@ export class CompanionManager {
         usage?: { inputTokens: number; outputTokens: number },
       ) => {
         if (!isCurrent()) return;
-        analytics.trackAiResponseReceived(fullText);
-
-        const cleanText = fullText.replace(TAG_STRIP_REGEX, '').trim();
+        const cleanText = stripTypeTags(fullText);
         this.callbacks.onAiResponseComplete(cleanText);
 
         await this.context.recordExchange(text, cleanText, {
@@ -692,20 +617,6 @@ export class CompanionManager {
         });
         this.callbacks.onChatEntryAdded(entry);
 
-        const walkthrough = parseAllPointTags(fullText, this.lastScreenshots);
-        if (walkthrough) {
-          console.log(
-            `[Flicky] Walkthrough: ${walkthrough.steps.length} step(s) →`,
-            walkthrough.steps.map((s) => `${s.step}/${s.total} "${s.label}"`).join(', '),
-          );
-          this.startWalkthrough(walkthrough, isCurrent, { keepLastStep: isGuide });
-          analytics.trackElementPointed(
-            walkthrough.steps.length > 1
-              ? `${walkthrough.steps[0].label} (+${walkthrough.steps.length - 1} more)`
-              : walkthrough.steps[0].label,
-          );
-        }
-
         // [TYPE:...] tags. If the user has opted into auto-typing AND
         // the OS permission is in place, we send the keys directly via
         // the native typer; otherwise we fall back to clipboard handoff.
@@ -714,18 +625,14 @@ export class CompanionManager {
         const typeTexts = isGuide ? [] : parseTypeTags(fullText);
         for (const text of typeTexts) {
           if (!text) continue;
-          const preview = text.length > 50 ? `${text.slice(0, 50)}…` : text;
           let autoTyped = false;
           if (settings.autoTypeEnabled) {
             autoTyped = await typeText(text);
           }
           if (!autoTyped) {
             clipboard.writeText(text);
+            this.callbacks.onTextCopied();
           }
-          console.log(
-            `[Flicky] Type request → ${autoTyped ? 'auto-typed' : 'clipboard'}: "${preview}"`,
-          );
-          this.callbacks.onTypeFulfilled({ text, preview, autoTyped });
         }
 
         if (settings.speakReplies && keyStore.getKeyStatus().elevenlabs) {
@@ -742,7 +649,6 @@ export class CompanionManager {
             this.callbacks.onPlayAudio(audioBuffer);
           } catch (err) {
             console.error('TTS error:', err);
-            analytics.trackTtsError(String(err));
           }
         }
 
@@ -752,7 +658,6 @@ export class CompanionManager {
       onError: (err: Error) => {
         if (!isCurrent()) return;
         console.error('Mind provider error:', err);
-        analytics.trackResponseError(err.message);
         this.setVoiceState('idle');
         this.callbacks.onError(err.message);
       },
@@ -767,7 +672,7 @@ export class CompanionManager {
     if (isGuide) {
       await this.claudeCode.streamChat(
         text,
-        this.lastScreenshots,
+        screenshots,
         this.context.getMessagesForSend(),
         settings.selectedModel,
         abort.signal,
@@ -776,7 +681,7 @@ export class CompanionManager {
     } else if (settings.mindProvider === 'openai') {
       await this.openai.streamChat(
         text,
-        this.lastScreenshots,
+        screenshots,
         this.context.getMessagesForSend(),
         settings.selectedOpenAIModel,
         mindOptions,
@@ -802,7 +707,7 @@ export class CompanionManager {
       const fullModelId = conn.prefixId ? `${conn.prefixId}${model}` : model;
       await this.ollama.streamChat(
         text,
-        this.lastScreenshots,
+        screenshots,
         this.context.getMessagesForSend(),
         fullModelId,
         { replyTone: mindOptions.replyTone, signal: mindOptions.signal, connectionType: conn.type },
@@ -813,7 +718,7 @@ export class CompanionManager {
     } else {
       await this.claude.streamChat(
         text,
-        this.lastScreenshots,
+        screenshots,
         this.context.getMessagesForSend(),
         settings.selectedModel,
         mindOptions,

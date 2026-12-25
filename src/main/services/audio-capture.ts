@@ -1,7 +1,7 @@
 /**
  * Audio capture using Electron's desktopCapturer + Web Audio API.
  *
- * The actual microphone capture happens in the renderer (overlay window)
+ * The actual microphone capture happens in the renderer (audio window)
  * because the Web Audio API requires a browser context. This module
  * defines the IPC protocol for the renderer to stream PCM16 audio back
  * to the main process.

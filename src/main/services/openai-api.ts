@@ -6,7 +6,7 @@ import type {
   ReplyTone,
 } from '../../shared/types';
 import { getApiKey } from './key-store';
-import { buildSystemPrompt } from './prompts';
+import { buildSystemPrompt, screenLabel } from './prompts';
 
 const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 
@@ -73,7 +73,7 @@ export class OpenAIAPI {
       const sc = screenshots[i];
       userContent.push({
         type: 'text',
-        text: `[screen${i}] image is ${sc.imageWidth}x${sc.imageHeight} pixels. top-left is (0,0), bottom-right is (${sc.imageWidth},${sc.imageHeight}). use these pixel coordinates for POINT tags.${sc.isCursorScreen ? ' (this is the active screen — user cursor is here)' : ''}`,
+        text: screenLabel(i, sc),
       });
       userContent.push({
         type: 'image_url',

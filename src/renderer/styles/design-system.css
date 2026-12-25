@@ -11,7 +11,6 @@
   --bg-surface:  #2E3130;
 
   /* ── Borders ────────────────────────────────────────────────────── */
-  --border-subtle: #373B39;
   --border-strong: #444947;
 
   /* ── Text ───────────────────────────────────────────────────────── */
@@ -20,7 +19,6 @@
   --text-tertiary:  #6B736F;
 
   /* ── Accent (Tailwind Blue 600 / 700) ───────────────────────────── */
-  --accent:       #2563eb;
   --accent-hover: #1d4ed8;
   --accent-muted: rgba(37, 99, 235, 0.15);
 
@@ -42,19 +40,13 @@
   --warning:     #FFB224;
   --destructive: #E5484D;
 
-  /* ── Overlay cursor ─────────────────────────────────────────────── */
-  --cursor-blue: #3380FF;
-
   /* ── Radius ─────────────────────────────────────────────────────── */
   --radius-sm:  6px;
-  --radius-md:  8px;
   --radius-lg:  10px;
   --radius-xl:  12px;
 
   /* ── Spacing ────────────────────────────────────────────────────── */
   --space-xs:   4px;
-  --space-sm:   8px;
-  --space-md:   12px;
   --space-lg:   16px;
   --space-xl:   20px;
   --space-2xl:  24px;
