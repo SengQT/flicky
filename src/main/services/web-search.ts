@@ -1,6 +1,7 @@
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import type { ConversationTurn } from '../../shared/types';
+import { startDocker, WEB_CONTAINER_PREFIX } from './docker-service';
 import { authHeaders, normalizeBase } from './ollama-api';
 
 const PLAN_TIMEOUT_MS = 30_000;
@@ -175,7 +176,7 @@ function explain(stderr: string): string {
 }
 
 function runContainer(plan: SearchPlan, signal: AbortSignal): Promise<WebResult> {
-  const name = `flicky-web-${randomUUID()}`;
+  const name = `${WEB_CONTAINER_PREFIX}${randomUUID()}`;
   return new Promise((resolve, reject) => {
     const stop = () => {
       execFile('docker', ['kill', name], (err) => {
@@ -215,6 +216,8 @@ function runContainer(plan: SearchPlan, signal: AbortSignal): Promise<WebResult>
 export async function searchWeb(model: LocalModel, question: string, plan: SearchPlan, signal: AbortSignal): Promise<WebResult> {
   let result: WebResult = { query: plan.query, pages: [], failed: [], blocked: [], unopened: 0 };
   try {
+    await startDocker().catch((err) => console.error('[Flicky] Docker start failed:', err));
+    signal.throwIfAborted();
     result = await runContainer(plan, signal);
     return await keepRelevant(model, question, result, signal);
   } catch (err) {

@@ -1,0 +1,12 @@
+polkit.addRule(function (action, subject) {
+  var units = ["docker.service", "docker.socket", "containerd.service"];
+  var verbs = ["start", "stop"];
+  if (
+    action.id === "org.freedesktop.systemd1.manage-units" &&
+    units.indexOf(action.lookup("unit")) !== -1 &&
+    verbs.indexOf(action.lookup("verb")) !== -1 &&
+    subject.isInGroup("docker")
+  ) {
+    return polkit.Result.YES;
+  }
+});
